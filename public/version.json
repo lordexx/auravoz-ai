@@ -1,7 +1,7 @@
 {
   "app": "AuraVoz AI",
-  "version": "0.2.1-butler",
-  "commit": "4a5594d",
-  "builtAt": "2026-12-03T06:20:57.078Z",
+  "version": "0.3.0-neural",
+  "commit": "0fdeebe",
+  "builtAt": "2026-12-03T06:40:17.454Z",
   "channel": "beta-ota"
 }

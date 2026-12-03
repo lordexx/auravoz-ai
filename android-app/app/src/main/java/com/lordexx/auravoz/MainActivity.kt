@@ -37,6 +37,7 @@ import java.util.Locale
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private lateinit var webView: WebView
+    private lateinit var neuralTts: NeuralButlerTts
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var customPitch: Float = 0.80f
@@ -78,6 +79,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         window.statusBarColor = Color.parseColor("#050911")
         window.navigationBarColor = Color.parseColor("#050911")
 
+        neuralTts = NeuralButlerTts(this)
         tts = TextToSpeech(this, this)
 
         webView = WebView(this)
@@ -335,7 +337,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun speakButlerNeural(personaId: String, text: String, forceOfflineOnly: Boolean) {
+            if (forceOfflineOnly || personaId == "davefx_offline") {
+                speakOfflineSpanish(text)
+                return
+            }
+            neuralTts.speak(
+                personaId = personaId,
+                text = text,
+                onDone = {
+                    runOnUiThread {
+                        webView.evaluateJavascript("window.onAuraVozNativeTtsDone && window.onAuraVozNativeTtsDone();", null)
+                    }
+                },
+                onFallbackOffline = {
+                    runOnUiThread {
+                        speakOfflineSpanish(text)
+                    }
+                }
+            )
+        }
+
+        @JavascriptInterface
         fun stopSpeaking() {
+            neuralTts.stop()
             tts?.stop()
         }
 
@@ -381,6 +406,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {}
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        neuralTts.stop()
         tts?.shutdown()
         speechRecognizer?.destroy()
     }

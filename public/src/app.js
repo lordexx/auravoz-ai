@@ -11,6 +11,7 @@ import {
 import { verifySpeakerBiometrics, createIntruderTestSample } from './voiceBiometrics.js';
 import { PersonalMemoryStore } from './memoryStore.js';
 import { EarphoneAudioController } from './earphoneAudio.js';
+import { BUTLER_PERSONAS, DEFAULT_BUTLER_ID } from './butlerVoicesCatalog.js';
 import { WhatsAppBridgeStore, PRESET_INCOMING_SCENARIOS } from './whatsappSim.js';
 import { HybridCloudBridge } from './cloudBoost.js';
 import { initOtaAndServiceWorker, checkRemoteGitHubOta } from './otaUpdater.js';
@@ -64,10 +65,7 @@ const el = {
   btnTestIntruder: document.getElementById('btnTestIntruder'),
   btnResetBio: document.getElementById('btnResetBio'),
   btnTestButlerHome: document.getElementById('btnTestButlerHome'),
-  btnPreviewButler: document.getElementById('btnPreviewButler'),
-  butlerVoiceSelect: document.getElementById('butlerVoiceSelect'),
-  butlerPitchRange: document.getElementById('butlerPitchRange'),
-  pitchValueLabel: document.getElementById('pitchValueLabel'),
+  butlerPersonasList: document.getElementById('butlerPersonasList'),
   btnCloudConfig: document.getElementById('btnCloudConfig'),
   cloudConfigPanel: document.getElementById('cloudConfigPanel'),
   inputGeminiKey: document.getElementById('inputGeminiKey'),
@@ -588,13 +586,15 @@ el.earphoneModeSelect.addEventListener('change', (e) => {
 });
 
 el.toggleSimulateOffline.checked = Boolean(memory.state.cloudConfig.simulateOffline);
+audioCtrl.setForceOfflineMode(Boolean(memory.state.cloudConfig.simulateOffline));
 el.toggleSimulateOffline.addEventListener('change', (e) => {
   cloudBridge.setSimulateOffline(e.target.checked);
+  audioCtrl.setForceOfflineMode(e.target.checked);
   appendFeed(
     'agent',
     e.target.checked
-      ? 'Modo 0% Internet activado. Todo funciona 100% en tu celular.'
-      : 'Red habilitada como apoyo secundario.',
+      ? 'Modo 0% Internet activado. Todo funciona 100% en tu celular con síntesis local.'
+      : 'Red habilitada para voz Neural HD de estudio y apoyo secundario.',
     'Offline'
   );
 });
@@ -698,47 +698,46 @@ el.btnResetBio.addEventListener('click', () => {
   renderMemoryPanels();
 });
 
-// Controles de Voz Varonil de Mayordomo
-function populateButlerVoices() {
-  if (!el.butlerVoiceSelect) return;
-  const voices = audioCtrl.getAvailableSpanishVoices();
-  const prev = el.butlerVoiceSelect.value;
-  el.butlerVoiceSelect.innerHTML = '<option value="">Automático (Mejor Voz Varonil Español)</option>';
-  for (const v of voices) {
-    const opt = document.createElement('option');
-    opt.value = v.voiceURI;
-    opt.textContent = `${v.name} (${v.lang})`;
-    el.butlerVoiceSelect.appendChild(opt);
-  }
-  if (prev) el.butlerVoiceSelect.value = prev;
-}
+// Galería Interactiva de 5 Voces Humanas Neurales de Mayordomo
+const savedButlerId = memory.state.selectedButlerId || DEFAULT_BUTLER_ID;
+audioCtrl.setButlerPersona(savedButlerId);
 
-if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-  window.speechSynthesis.onvoiceschanged = populateButlerVoices;
+function renderButlerPersonaCards() {
+  if (!el.butlerPersonasList) return;
+  el.butlerPersonasList.innerHTML = '';
+  const currentId = audioCtrl.selectedPersonaId;
+
+  for (const persona of Object.values(BUTLER_PERSONAS)) {
+    const card = document.createElement('div');
+    card.className = `persona-card ${persona.id === currentId ? 'selected' : ''}`;
+    card.innerHTML = `
+      <div class="persona-info">
+        <strong>${escapeHtml(persona.label)}</strong>
+        <span>${escapeHtml(persona.subtitle)}</span>
+      </div>
+      <button type="button" class="btn-play-persona">
+        ${persona.id === currentId ? '▶ Activa' : '▶ Escuchar'}
+      </button>
+    `;
+
+    card.addEventListener('click', () => {
+      memory.state.selectedButlerId = persona.id;
+      memory.save();
+      audioCtrl.speakSamplePreview(persona.id);
+      renderButlerPersonaCards();
+      appendFeed('agent', persona.sampleText, persona.label);
+    });
+
+    el.butlerPersonasList.appendChild(card);
+  }
 }
 
 function playButlerGreeting() {
-  const { voice } = audioCtrl.pickBestButlerVoice();
-  const vLabel = voice ? `Timbre: ${voice.name.split(' ').slice(0, 3).join(' ')}` : 'Voz Barítono';
-  agentSay(
-    'A sus órdenes, señor. Mi voz de mayordomo está calibrada en sus audífonos para asistirle en sus mensajes de WhatsApp y tareas del día.',
-    vLabel
-  );
+  const persona = audioCtrl.speakSamplePreview(audioCtrl.selectedPersonaId);
+  appendFeed('agent', persona.sampleText, persona.label);
 }
 
 el.btnTestButlerHome?.addEventListener('click', playButlerGreeting);
-el.btnPreviewButler?.addEventListener('click', playButlerGreeting);
-
-el.butlerVoiceSelect?.addEventListener('change', (e) => {
-  audioCtrl.setPreferredVoiceURI(e.target.value);
-  playButlerGreeting();
-});
-
-el.butlerPitchRange?.addEventListener('input', (e) => {
-  const val = Number(e.target.value).toFixed(2);
-  if (el.pitchValueLabel) el.pitchValueLabel.textContent = val;
-  audioCtrl.setButlerVoiceDepth(val);
-});
 
 // Permisos nativos en APK Android
 el.btnGrantNotifAccess?.addEventListener('click', () => {
@@ -778,10 +777,7 @@ el.btnClearLog.addEventListener('click', () => {
 
 // Bootstrap Móvil
 (async function bootstrap() {
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.getVoices();
-    setTimeout(populateButlerVoices, 250);
-  }
+  renderButlerPersonaCards();
 
   if (isNativeAndroidApp()) {
     el.platformBadge.textContent = 'ANDROID APK';

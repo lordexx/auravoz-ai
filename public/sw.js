@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auravoz-mobile-v3';
+const CACHE_NAME = 'auravoz-mobile-v4';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,12 @@ const CORE_ASSETS = [
   './manifest.webmanifest',
   './version.json',
   './icons/icon.svg',
+  './audio/butler/jarvis_alvaro.mp3',
+  './audio/butler/alfred_jorge.mp3',
+  './audio/butler/alonso_exec.mp3',
+  './audio/butler/gonzalo_gentleman.mp3',
   './src/app.js',
+  './src/butlerVoicesCatalog.js',
   './src/nativeBridge.js',
   './src/nlpOffline.js',
   './src/voiceBiometrics.js',

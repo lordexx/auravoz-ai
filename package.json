@@ -1,6 +1,6 @@
 {
   "name": "auravoz-ai",
-  "version": "0.2.1-butler",
+  "version": "0.3.0-neural",
   "description": "AuraVoz AI — App Móvil Android & PWA Offline-First para Audífonos y Control de WhatsApp",
   "type": "module",
   "scripts": {
@@ -21,5 +21,8 @@
     "capacitor"
   ],
   "author": "lordexx",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "msedge-tts": "^2.1.1"
+  }
 }

@@ -184,19 +184,13 @@
 
           <div class="m-card mt-12">
             <div class="row-between">
-              <h3>🎩 Voz Varonil de Mayordomo</h3>
-              <button type="button" id="btnPreviewButler" class="btn btn-primary btn-sm">▶ Escuchar</button>
+              <h3>🎩 Elige tu Voz Neural HD de Mayordomo</h3>
+              <span class="badge-chip">VOZ HUMANA REAL</span>
             </div>
-            <label class="field-block mt-8">
-              <span class="small muted">Timbre Masculino del Sistema:</span>
-              <select id="butlerVoiceSelect" class="input-select full-w">
-                <option value="">Automático (Mejor Voz Varonil Español)</option>
-              </select>
-            </label>
-            <label class="field-block mt-8">
-              <span class="small muted">Profundidad Barítona (<span id="pitchValueLabel">0.80</span>):</span>
-              <input type="range" id="butlerPitchRange" min="0.65" max="1.0" step="0.03" value="0.80" class="full-w" />
-            </label>
+            <p class="muted small mt-6">
+              Voces neurales de estudio (cero voces robóticas antiguas). Toca cualquiera para escucharla y activarla:
+            </p>
+            <div id="butlerPersonasList" class="persona-cards-list mt-8"></div>
           </div>
 
           <div class="m-card mt-12">

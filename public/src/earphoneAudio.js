@@ -1,12 +1,15 @@
 /**
- * AuraVoz AI — Controlador Híbrido de Audífonos, Escucha Continua con Barge-In y Voz de Mayordomo
- * - Prioriza voces masculinas en español (Álvaro, Jorge, Pablo, Alonso, Raúl, etc.)
- *   y ajusta el registro barítono grave (pitch 0.78–0.86, cadencia sobria de mayordomo).
- * - En APK Android Nativo: Selecciona voz masculina offline de Android TTS + registro grave.
+ * AuraVoz AI — Motor de Audio en Audífonos + Voces Humanas Neurales HD y VITS Offline
+ * Cero voces robóticas SAPI5:
+ * 1. En APK Android: Sintetizador nativo `NeuralButlerTts.kt` con voces humanas de estudio + caché offline.
+ * 2. En Muestras / Avisos Base: Audio MP3 Neural HD pre-masterizado en `./audio/butler/`.
+ * 3. En Tiempo Real Web: Stream `/api/neural-tts` (Álvaro, Jorge, Alonso, Gonzalo Neural HD).
+ * 4. En 0% Internet / Estático: Red Neuronal VITS en WebAssembly (`@diffusionstudio/vits-web` `es_ES-carlfm-x_low`).
  */
 
 import { extractVoiceFeatureVector, averageVoiceVectors } from './voiceBiometrics.js';
 import { isNativeAndroidApp, getNativeBridge, requestAndroidRuntimePermissions } from './nativeBridge.js';
+import { BUTLER_PERSONAS, DEFAULT_BUTLER_ID } from './butlerVoicesCatalog.js';
 
 const HEADPHONE_KEYWORDS = [
   'headphone',
@@ -30,12 +33,6 @@ const HEADPHONE_KEYWORDS = [
   'galaxy'
 ];
 
-const MALE_VOICE_HINTS =
-  /\b(alvaro|álvaro|jorge|pablo|raul|raúl|alonso|tomas|tomás|emilio|dario|darío|lorenzo|gonzalo|sebastian|sebastián|carlos|diego|juan|andres|andrés|mateo|federico|male|hombre|masculin|standard-b|standard-c|wavenet-b|wavenet-c|neural2-b|eed|eef|esd|esf)\b/i;
-
-const FEMALE_VOICE_HINTS =
-  /\b(sabina|elena|helena|paulina|dalia|elvira|paloma|laura|monica|mónica|lucia|lucía|mia|mía|camila|sofia|sofía|francisca|female|mujer|femenin|zira|hazel)\b/i;
-
 export class EarphoneAudioController {
   constructor({ onTranscript, onEarphoneChange, onAgentSpeakState, onMicStateChange, onAudioLevel }) {
     this.onTranscript = onTranscript;
@@ -50,10 +47,12 @@ export class EarphoneAudioController {
       ? 'Buscando audífonos Bluetooth / Cable...'
       : 'Audífonos Activos (Modo Prueba)';
 
-    // Parámetros acústicos del Mayordomo (Barítono sobrio y elegante)
-    this.butlerPitch = 0.80;
-    this.butlerRate = 0.96;
-    this.selectedVoiceURI = '';
+    this.selectedPersonaId = DEFAULT_BUTLER_ID;
+    this.pitchOffsetHz = 0;
+    this.forceOfflineMode = false;
+
+    this.currentAudio = null;
+    this.vitsModule = null;
 
     this.isListening = false;
     this.isSpeaking = false;
@@ -72,62 +71,22 @@ export class EarphoneAudioController {
     this._initDeviceMonitoring();
   }
 
-  setButlerVoiceDepth(pitchValue) {
-    const p = Number(pitchValue);
-    if (!Number.isNaN(p)) {
-      this.butlerPitch = Math.max(0.6, Math.min(1.1, p));
-      const bridge = getNativeBridge();
-      bridge?.setVoicePitch?.(this.butlerPitch);
+  setButlerPersona(personaId) {
+    if (BUTLER_PERSONAS[personaId]) {
+      this.selectedPersonaId = personaId;
     }
   }
 
-  setPreferredVoiceURI(uri) {
-    this.selectedVoiceURI = uri || '';
+  getSelectedPersona() {
+    return BUTLER_PERSONAS[this.selectedPersonaId] || BUTLER_PERSONAS[DEFAULT_BUTLER_ID];
   }
 
-  getAvailableSpanishVoices() {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
-    const voices = window.speechSynthesis.getVoices() || [];
-    const esVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith('es'));
-
-    // Ordenar poniendo las voces masculinas primero
-    return esVoices.sort((a, b) => {
-      const score = (v) => {
-        let s = 0;
-        if (MALE_VOICE_HINTS.test(v.name)) s += 10;
-        if (/natural|neural|online/i.test(v.name)) s += 4;
-        if (FEMALE_VOICE_HINTS.test(v.name)) s -= 8;
-        return s;
-      };
-      return score(b) - score(a);
-    });
+  setExtraPitchOffset(offsetHz) {
+    this.pitchOffsetHz = Number(offsetHz) || 0;
   }
 
-  pickBestButlerVoice() {
-    const esVoices = this.getAvailableSpanishVoices();
-    if (!esVoices.length) return { voice: null, isNativeMale: false };
-
-    if (this.selectedVoiceURI) {
-      const custom = esVoices.find((v) => v.voiceURI === this.selectedVoiceURI || v.name === this.selectedVoiceURI);
-      if (custom) {
-        return { voice: custom, isNativeMale: MALE_VOICE_HINTS.test(custom.name) };
-      }
-    }
-
-    // 1. Buscar voz explícitamente masculina (ej. Microsoft Alvaro, Pablo, Jorge, Alonso)
-    const explicitMale = esVoices.find((v) => MALE_VOICE_HINTS.test(v.name) && !FEMALE_VOICE_HINTS.test(v.name));
-    if (explicitMale) {
-      return { voice: explicitMale, isNativeMale: true };
-    }
-
-    // 2. Buscar cualquier voz en español que NO tenga nombre femenino conocido
-    const neutralVoice = esVoices.find((v) => !FEMALE_VOICE_HINTS.test(v.name));
-    if (neutralVoice) {
-      return { voice: neutralVoice, isNativeMale: false };
-    }
-
-    // 3. Último recurso: primera voz en español aplicando transposición barítona más profunda
-    return { voice: esVoices[0], isNativeMale: false };
+  setForceOfflineMode(flag) {
+    this.forceOfflineMode = Boolean(flag);
   }
 
   _bindNativeAndroidCallbacks() {
@@ -270,7 +229,7 @@ export class EarphoneAudioController {
         this.onMicStateChange?.({ listening: true });
         return;
       } catch {
-        // Fallback a Web Speech
+        // Fallback
       }
     }
 
@@ -487,64 +446,153 @@ export class EarphoneAudioController {
     }
   }
 
+  /**
+   * Reproduce un archivo o URL de audio MP3/WAV Neural HD con soporte de corte instantáneo (Barge-In).
+   */
+  _playAudioUrl(url, text, onEnd) {
+    this.stopSpeaking(false);
+
+    const audio = new Audio(url);
+    this.currentAudio = audio;
+    this.isSpeaking = true;
+    this.onAgentSpeakState?.({ speaking: true, text });
+
+    const done = () => {
+      if (this.currentAudio === audio) {
+        this.currentAudio = null;
+        this.isSpeaking = false;
+        this.onAgentSpeakState?.({ speaking: false, text: '' });
+      }
+      onEnd?.();
+    };
+
+    audio.onended = done;
+    audio.onerror = () => {
+      if (this.currentAudio === audio) {
+        this.currentAudio = null;
+      }
+      this._speakWithVitsOrFallback(text, onEnd);
+    };
+
+    audio.play().catch(() => {
+      this._speakWithVitsOrFallback(text, onEnd);
+    });
+  }
+
+  /**
+   * Red Neuronal VITS 100% Offline ejecutada localmente en WebAssembly (@diffusionstudio/vits-web)
+   * cuando no hay internet ni servidor local.
+   */
+  async _speakWithVitsOrFallback(text, onEnd) {
+    try {
+      if (!this.vitsModule) {
+        this.vitsModule = await import('https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm');
+      }
+      const wavBlob = await this.vitsModule.predict({
+        text,
+        voiceId: 'es_ES-carlfm-x_low'
+      });
+      const blobUrl = URL.createObjectURL(wavBlob);
+      const audio = new Audio(blobUrl);
+      this.currentAudio = audio;
+      this.isSpeaking = true;
+      this.onAgentSpeakState?.({ speaking: true, text });
+
+      const cleanup = () => {
+        URL.revokeObjectURL(blobUrl);
+        if (this.currentAudio === audio) {
+          this.currentAudio = null;
+          this.isSpeaking = false;
+          this.onAgentSpeakState?.({ speaking: false, text: '' });
+        }
+        onEnd?.();
+      };
+      audio.onended = cleanup;
+      audio.onerror = cleanup;
+      await audio.play();
+      return;
+    } catch {
+      // Último respaldo de emergencia extrema si ni red ni WASM están en caché aún
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'es-ES';
+        u.pitch = 0.82;
+        u.rate = 0.96;
+        u.onend = () => {
+          this.isSpeaking = false;
+          this.onAgentSpeakState?.({ speaking: false, text: '' });
+          onEnd?.();
+        };
+        this.isSpeaking = true;
+        this.onAgentSpeakState?.({ speaking: true, text });
+        window.speechSynthesis.speak(u);
+      }
+    }
+  }
+
+  speakSamplePreview(personaId) {
+    const p = BUTLER_PERSONAS[personaId] || this.getSelectedPersona();
+    this.setButlerPersona(p.id);
+
+    const bridge = getNativeBridge();
+    if (bridge?.speakButlerNeural) {
+      this.isSpeaking = true;
+      this.onAgentSpeakState?.({ speaking: true, text: p.sampleText });
+      bridge.speakButlerNeural(p.id, p.sampleText, this.forceOfflineMode);
+      return p;
+    }
+
+    // Reproducir muestra MP3 Neural de estudio pre-incluida en local (0ms, 100% offline/online)
+    this._playAudioUrl(p.sampleUrl, p.sampleText);
+    return p;
+  }
+
   speak(text, { forceEvenWithoutEarphones = false, onEnd } = {}) {
     if (!forceEvenWithoutEarphones && !this.isEarphoneActive()) {
       return { spoken: false, reason: 'Sin audífonos conectados (Modo Privacidad)' };
     }
 
+    const persona = this.getSelectedPersona();
+
+    // 1. APK Android Nativo: Motor NeuralButlerTts.kt directo en el celular
     const bridge = getNativeBridge();
-    if (bridge?.speakOfflineSpanish) {
-      try {
-        this.isSpeaking = true;
-        this.onAgentSpeakState?.({ speaking: true, text });
-        bridge.speakOfflineSpanish(String(text));
-        return { spoken: true };
-      } catch {
-        // Fallback a speechSynthesis
-      }
-    }
-
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      this.onAgentSpeakState?.({ speaking: false, text });
-      onEnd?.();
-      return { spoken: false, reason: 'TTS no soportado' };
-    }
-
-    window.speechSynthesis.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    const { voice, isNativeMale } = this.pickBestButlerVoice();
-
-    if (voice) {
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-    } else {
-      utterance.lang = 'es-ES';
-    }
-
-    // Si la voz ya es masculina nativa usamos barítono natural (0.85); si el sistema solo tiene voz base, bajamos más (0.72)
-    utterance.pitch = isNativeMale ? this.butlerPitch : Math.max(0.65, this.butlerPitch - 0.10);
-    utterance.rate = this.butlerRate;
-
-    utterance.onstart = () => {
+    if (bridge?.speakButlerNeural) {
       this.isSpeaking = true;
       this.onAgentSpeakState?.({ speaking: true, text });
-    };
+      bridge.speakButlerNeural(persona.id, String(text), this.forceOfflineMode);
+      return { spoken: true, voiceName: persona.label };
+    }
 
-    const finish = () => {
-      this.isSpeaking = false;
-      this.onAgentSpeakState?.({ speaking: false, text: '' });
-      onEnd?.();
-    };
+    // 2. Si coincide con la frase de muestra pre-generada, suena en 0ms desde local
+    if (text === persona.sampleText && persona.sampleUrl) {
+      this._playAudioUrl(persona.sampleUrl, text, onEnd);
+      return { spoken: true, voiceName: persona.label };
+    }
 
-    utterance.onend = finish;
-    utterance.onerror = finish;
+    // 3. Si está en modo 0% Internet o eligió DaveFX Offline -> Motor VITS Neural Local
+    if (this.forceOfflineMode || persona.id === 'davefx_offline' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      this._speakWithVitsOrFallback(text, onEnd);
+      return { spoken: true, voiceName: 'DaveFX Neural Offline' };
+    }
 
-    window.speechSynthesis.speak(utterance);
-    return { spoken: true, voiceName: voice?.name || 'Barítono Español' };
+    // 4. Síntesis Neural HD en Tiempo Real (/api/neural-tts)
+    const streamUrl = `./api/neural-tts?persona=${encodeURIComponent(persona.id)}&offset=${encodeURIComponent(this.pitchOffsetHz)}&text=${encodeURIComponent(text)}`;
+    this._playAudioUrl(streamUrl, text, onEnd);
+    return { spoken: true, voiceName: persona.label };
   }
 
-  stopSpeaking() {
+  stopSpeaking(emitInterrupt = true) {
+    if (this.currentAudio) {
+      try {
+        this.currentAudio.pause();
+        this.currentAudio.currentTime = 0;
+      } catch {
+        // Ignorar
+      }
+      this.currentAudio = null;
+    }
+
     const bridge = getNativeBridge();
     if (bridge?.stopSpeaking) {
       try {
@@ -553,10 +601,14 @@ export class EarphoneAudioController {
         // Ignorar
       }
     }
+
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+
     this.isSpeaking = false;
-    this.onAgentSpeakState?.({ speaking: false, interrupted: true });
+    if (emitInterrupt) {
+      this.onAgentSpeakState?.({ speaking: false, interrupted: true });
+    }
   }
 }
