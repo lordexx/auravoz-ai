@@ -1,6 +1,12 @@
 node_modules/
 dist/
+releases/
 .ota-gh-pages-tmp/
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/app/src/main/assets/
+android-app/local.properties
 .DS_Store
 Thumbs.db
 *.log

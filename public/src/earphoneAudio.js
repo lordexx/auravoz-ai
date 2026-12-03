@@ -1,11 +1,12 @@
 /**
- * AuraVoz AI — Controlador de Audífonos, Escucha Continua con Barge-In y Voz TTS
- * - Detecta audífonos Bluetooth/cableados mediante MediaDevices API + override para pruebas.
- * - Captura micrófono en Web Audio API para huella vocal en tiempo real y visualizador de ondas.
- * - Soporta interrupción instantánea (<50ms) mientras lee mensajes ("resúmelo", "pásalo").
+ * AuraVoz AI — Controlador Híbrido de Audífonos, Escucha Continua con Barge-In y Voz TTS
+ * - En APK Android Nativo: Usa AudioManager real (Bluetooth/Cable), TextToSpeech offline nativo
+ *   y SpeechRecognizer nativo con preferencia Offline.
+ * - En Web/PWA Móvil: Usa MediaDevices API + Web Audio DSP + Web Speech API.
  */
 
 import { extractVoiceFeatureVector, averageVoiceVectors } from './voiceBiometrics.js';
+import { isNativeAndroidApp, getNativeBridge, requestAndroidRuntimePermissions } from './nativeBridge.js';
 
 const HEADPHONE_KEYWORDS = [
   'headphone',
@@ -25,7 +26,8 @@ const HEADPHONE_KEYWORDS = [
   'sony',
   'bose',
   'anker',
-  'xiaomi'
+  'xiaomi',
+  'galaxy'
 ];
 
 export class EarphoneAudioController {
@@ -36,17 +38,18 @@ export class EarphoneAudioController {
     this.onMicStateChange = onMicStateChange;
     this.onAudioLevel = onAudioLevel;
 
-    // Modos: 'auto' (detección real de hardware), 'force_on' (simulación audífonos puestos), 'force_off'
-    this.earphoneMode = 'force_on';
+    // En APK nativo usa detección real 'auto' por defecto; en Web usa 'force_on' para poder probar de inmediato
+    this.earphoneMode = isNativeAndroidApp() ? 'auto' : 'force_on';
     this.hardwareEarphoneDetected = false;
-    this.detectedDeviceName = 'Modo Prueba Audífonos Activo';
+    this.detectedDeviceName = isNativeAndroidApp()
+      ? 'Buscando audífonos Bluetooth / Cable...'
+      : 'Audífonos Activos (Modo Prueba)';
 
     this.isListening = false;
     this.isSpeaking = false;
     this.recognition = null;
     this.shouldKeepListening = false;
 
-    // Web Audio DSP para huella vocal
     this.audioCtx = null;
     this.analyser = null;
     this.micStream = null;
@@ -55,12 +58,60 @@ export class EarphoneAudioController {
     this.isEnrolling = false;
     this._rafId = null;
 
+    this._bindNativeAndroidCallbacks();
     this._initDeviceMonitoring();
+  }
+
+  _bindNativeAndroidCallbacks() {
+    if (typeof window === 'undefined') return;
+
+    window.onAuraVozEarphoneState = (connected, deviceLabel) => {
+      this.hardwareEarphoneDetected = Boolean(connected);
+      this.detectedDeviceName = deviceLabel || (connected ? 'Audífonos Conectados' : 'Altavoz del Celular');
+      this._notifyEarphoneState();
+    };
+
+    window.onAuraVozNativeSpeechResult = (transcript, isFinal) => {
+      const clean = String(transcript || '').trim();
+      if (!clean) return;
+
+      if (!isFinal && this.isSpeaking) {
+        if (/(res[uú]melo|p[aá]salo|siguiente|para|detente|silencio|resp[oó]ndele)/i.test(clean)) {
+          this.stopSpeaking();
+        }
+        return;
+      }
+
+      if (isFinal) {
+        if (this.isSpeaking) this.stopSpeaking();
+        const liveProfile = this.getLatestLiveVoiceProfile();
+        this.recentVoiceSamples = [];
+        this.onTranscript?.({
+          text: clean,
+          confidence: 0.94,
+          liveVoiceProfile: liveProfile,
+          source: 'earphone_mic'
+        });
+      }
+    };
+
+    window.onAuraVozNativeTtsDone = () => {
+      this.isSpeaking = false;
+      this.onAgentSpeakState?.({ speaking: false, text: '' });
+    };
   }
 
   isEarphoneActive() {
     if (this.earphoneMode === 'force_on') return true;
     if (this.earphoneMode === 'force_off') return false;
+    const bridge = getNativeBridge();
+    if (bridge?.areEarphonesConnected) {
+      try {
+        this.hardwareEarphoneDetected = Boolean(bridge.areEarphonesConnected());
+      } catch {
+        // Ignorar
+      }
+    }
     return this.hardwareEarphoneDetected;
   }
 
@@ -73,6 +124,17 @@ export class EarphoneAudioController {
   }
 
   async _initDeviceMonitoring() {
+    const bridge = getNativeBridge();
+    if (bridge?.areEarphonesConnected) {
+      try {
+        this.hardwareEarphoneDetected = Boolean(bridge.areEarphonesConnected());
+        this.detectedDeviceName = bridge.getConnectedAudioDeviceName?.() || 'Audio del Celular';
+        this._notifyEarphoneState();
+      } catch {
+        // Ignorar
+      }
+    }
+
     if (typeof navigator === 'undefined' || !navigator.mediaDevices) return;
     await this.scanAudioDevices();
     navigator.mediaDevices.addEventListener?.('devicechange', () => {
@@ -81,6 +143,14 @@ export class EarphoneAudioController {
   }
 
   async scanAudioDevices() {
+    const bridge = getNativeBridge();
+    if (bridge?.areEarphonesConnected) {
+      this.hardwareEarphoneDetected = Boolean(bridge.areEarphonesConnected());
+      this.detectedDeviceName = bridge.getConnectedAudioDeviceName?.() || 'Audio Android';
+      this._notifyEarphoneState();
+      return;
+    }
+
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return;
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
@@ -94,7 +164,7 @@ export class EarphoneAudioController {
       if (matched) {
         this.detectedDeviceName = matched.label;
       } else if (this.earphoneMode === 'auto') {
-        this.detectedDeviceName = 'Altavoz del dispositivo (Sin audífonos detectados)';
+        this.detectedDeviceName = 'Altavoz del celular (Conecta tus audífonos)';
       }
       this._notifyEarphoneState();
     } catch {
@@ -106,9 +176,9 @@ export class EarphoneAudioController {
     const active = this.isEarphoneActive();
     let label = this.detectedDeviceName;
     if (this.earphoneMode === 'force_on' && !this.hardwareEarphoneDetected) {
-      label = 'Audífonos Simulados (Activo para prueba Web)';
+      label = 'Audífonos Simulados (Modo Prueba)';
     } else if (this.earphoneMode === 'force_off') {
-      label = 'Audífonos Desconectados (Modo Privacidad)';
+      label = 'Audífonos Desactivados (Privacidad)';
     }
     this.onEarphoneChange?.({
       active,
@@ -118,19 +188,40 @@ export class EarphoneAudioController {
     });
   }
 
-  /**
-   * Inicia captura de micrófono real (DSP + SpeechRecognition continuo).
-   */
   async startContinuousListening() {
     this.shouldKeepListening = true;
+    requestAndroidRuntimePermissions();
     await this._ensureMicStream();
     await this.scanAudioDevices();
+
+    const bridge = getNativeBridge();
+    if (bridge?.startOfflineSpeechListening) {
+      try {
+        bridge.startOfflineSpeechListening();
+        this.isListening = true;
+        this.onMicStateChange?.({ listening: true });
+        return;
+      } catch {
+        // Fallback a Web Speech
+      }
+    }
+
     this._startSpeechRecognition();
   }
 
   stopContinuousListening() {
     this.shouldKeepListening = false;
     this.isListening = false;
+
+    const bridge = getNativeBridge();
+    if (bridge?.stopOfflineSpeechListening) {
+      try {
+        bridge.stopOfflineSpeechListening();
+      } catch {
+        // Ignorar
+      }
+    }
+
     if (this.recognition) {
       try {
         this.recognition.onend = null;
@@ -214,13 +305,11 @@ export class EarphoneAudioController {
     this._rafId = requestAnimationFrame(tick);
   }
 
-  /**
-   * Graba la huella vocal del propietario durante N milisegundos mientras lee una frase corta.
-   */
   async enrollOwnerVoice(durationMs = 3600) {
+    requestAndroidRuntimePermissions();
     const ok = await this._ensureMicStream();
     if (!ok) {
-      throw new Error('Permite el acceso al micrófono para registrar tu huella vocal.');
+      throw new Error('Acepta el permiso de micrófono en tu celular para registrar tu huella vocal.');
     }
     this.enrollmentBuffer = [];
     this.isEnrolling = true;
@@ -230,7 +319,7 @@ export class EarphoneAudioController {
 
     const profile = averageVoiceVectors(this.enrollmentBuffer);
     if (!profile || profile.sampleCount < 6) {
-      throw new Error('No se detectó suficiente voz clara. Habla cerca del micrófono de tus audífonos.');
+      throw new Error('Habla en tono normal cerca del micrófono de tus audífonos.');
     }
     return profile;
   }
@@ -245,7 +334,7 @@ export class EarphoneAudioController {
       this.onMicStateChange?.({
         listening: false,
         unsupported: true,
-        error: 'Reconocimiento nativo no disponible en este navegador; usa la barra de voz simulada.'
+        error: 'Usa los botones táctiles o instala el APK Android para reconocimiento Offline nativo.'
       });
       return;
     }
@@ -274,7 +363,6 @@ export class EarphoneAudioController {
         const res = event.results[i];
         const transcript = res[0].transcript.trim();
 
-        // Barge-In ultrarrápido en resultados parciales si el agente está leyendo un mensaje largo
         if (!res.isFinal && this.isSpeaking) {
           const lower = transcript.toLowerCase();
           if (/(res[uú]melo|p[aá]salo|siguiente|para|detente|silencio|resp[oó]ndele)/.test(lower)) {
@@ -302,7 +390,7 @@ export class EarphoneAudioController {
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         this.shouldKeepListening = false;
         this.isListening = false;
-        this.onMicStateChange?.({ listening: false, error: 'Permiso de micrófono denegado.' });
+        this.onMicStateChange?.({ listening: false, error: 'Permiso de micrófono pendiente en el celular.' });
       }
     };
 
@@ -313,7 +401,7 @@ export class EarphoneAudioController {
             try {
               rec.start();
             } catch {
-              // Evitar colisión de reinicio
+              // Ignorar
             }
           }
         }, 220);
@@ -327,16 +415,25 @@ export class EarphoneAudioController {
     try {
       rec.start();
     } catch {
-      // Ya iniciado
+      // Ya activo
     }
   }
 
-  /**
-   * Habla exclusivamente si los audífonos están activos. Soporta cancelación inmediata (Barge-in).
-   */
   speak(text, { forceEvenWithoutEarphones = false, onEnd } = {}) {
     if (!forceEvenWithoutEarphones && !this.isEarphoneActive()) {
-      return { spoken: false, reason: 'Audífonos no conectados (Modo Privacidad Activo)' };
+      return { spoken: false, reason: 'Sin audífonos conectados (Modo Privacidad)' };
+    }
+
+    const bridge = getNativeBridge();
+    if (bridge?.speakOfflineSpanish) {
+      try {
+        this.isSpeaking = true;
+        this.onAgentSpeakState?.({ speaking: true, text });
+        bridge.speakOfflineSpanish(String(text));
+        return { spoken: true };
+      } catch {
+        // Fallback a speechSynthesis
+      }
     }
 
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -379,6 +476,14 @@ export class EarphoneAudioController {
   }
 
   stopSpeaking() {
+    const bridge = getNativeBridge();
+    if (bridge?.stopSpeaking) {
+      try {
+        bridge.stopSpeaking();
+      } catch {
+        // Ignorar
+      }
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }

@@ -1,7 +1,5 @@
 /**
- * AuraVoz AI — Orquestador Principal Web Beta
- * Conecta: Detección de Audífonos + Biometría de Voz + Escucha con Barge-In +
- * Motor NLU Offline/Online + Memoria Personal + WhatsApp en Tiempo Real + GitHub OTA.
+ * AuraVoz AI — Orquestador Principal App Móvil (APK Android Nativo + PWA Móvil)
  */
 
 import {
@@ -16,12 +14,27 @@ import { EarphoneAudioController } from './earphoneAudio.js';
 import { WhatsAppBridgeStore, PRESET_INCOMING_SCENARIOS } from './whatsappSim.js';
 import { HybridCloudBridge } from './cloudBoost.js';
 import { initOtaAndServiceWorker, checkRemoteGitHubOta } from './otaUpdater.js';
+import {
+  isNativeAndroidApp,
+  getAndroidPermissionsState,
+  openWhatsAppNotificationPermissionSettings,
+  toggleAndroidPocketService,
+  sendNativeWhatsAppReply
+} from './nativeBridge.js';
 
 const memory = new PersonalMemoryStore();
-let lastActiveMessageContext = null; // Guarda el último mensaje anunciado o leído para "resúmelo" / "respóndele"
+let lastActiveMessageContext = null;
+let pocketBgActive = true;
 
-// Referencias DOM
 const el = {
+  pocketOverlay: document.getElementById('pocketOverlay'),
+  btnEnterPocket: document.getElementById('btnEnterPocket'),
+  btnExitPocket: document.getElementById('btnExitPocket'),
+  platformBadge: document.getElementById('platformBadge'),
+  nativeSetupCard: document.getElementById('nativeSetupCard'),
+  btnGrantNotifAccess: document.getElementById('btnGrantNotifAccess'),
+  btnTogglePocketBg: document.getElementById('btnTogglePocketBg'),
+  desktopInstallCard: document.getElementById('desktopInstallCard'),
   earphonePill: document.getElementById('earphonePill'),
   earphonePillText: document.getElementById('earphonePillText'),
   networkPill: document.getElementById('networkPill'),
@@ -66,23 +79,44 @@ const el = {
   btnToggleCustomWa: document.getElementById('btnToggleCustomWa'),
   customWaForm: document.getElementById('customWaForm'),
   customWaSender: document.getElementById('customWaSender'),
-  customWaText: document.getElementById('customWaText')
+  customWaText: document.getElementById('customWaText'),
+  navWaBadge: document.getElementById('navWaBadge')
 };
+
+function switchMobileTab(viewId) {
+  document.querySelectorAll('.m-view').forEach((sec) => {
+    sec.classList.toggle('hidden', sec.id !== viewId);
+  });
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === viewId);
+  });
+}
+
+document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+  btn.addEventListener('click', () => switchMobileTab(btn.dataset.view));
+});
+
+function escapeHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 function appendFeed(role, text, badge = '') {
   const div = document.createElement('div');
   const typeClass =
     role === 'user' ? 'user' : role === 'denied' ? 'denied' : role === 'warn' ? 'warn' : 'agent';
   div.className = `feed-item ${typeClass}`;
-  const time = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const time = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' });
   const title =
     role === 'user'
-      ? '🗣️ Tu Voz (Audífonos)'
+      ? '🗣️ Tu Voz'
       : role === 'denied'
-        ? '🛡️ Bloqueo Biométrico'
+        ? '🛡️ Voz Bloqueada'
         : role === 'warn'
-          ? '⚡ Interrupción / Privacidad'
-          : '🎧 AuraVoz AI';
+          ? '⚡ Aviso'
+          : '🎧 AuraVoz';
 
   div.innerHTML = `
     <div class="feed-meta">
@@ -94,59 +128,46 @@ function appendFeed(role, text, badge = '') {
   el.agentFeed.prepend(div);
 }
 
-function escapeHtml(str = '') {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-// 1. Inicializar Puente Cloud / Offline
+// Puente Híbrido Local + Cloud opcional
 const cloudBridge = new HybridCloudBridge(memory, ({ online, simulatedOffline, hasCloudKey }) => {
   if (online) {
-    el.networkPill.className = 'pill pill-online';
-    el.networkPillText.textContent = hasCloudKey
-      ? 'Motor Local + Boost IA Online'
-      : 'Motor Local + Red Activa';
+    el.networkPill.className = 'mini-pill pill-net';
+    el.networkPillText.textContent = hasCloudKey ? 'Local+IA' : 'Híbrido';
   } else {
-    el.networkPill.className = 'pill pill-offline';
-    el.networkPillText.textContent = simulatedOffline
-      ? 'Modo 0% Internet (Autónomo Activo)'
-      : 'Sin Internet (100% Local Activo)';
+    el.networkPill.className = 'mini-pill pill-warn';
+    el.networkPillText.textContent = simulatedOffline ? '0% Red' : 'Offline';
   }
 });
 
-// 2. Inicializar WhatsApp Store
+// Almacén y Puente WhatsApp
 const waStore = new WhatsAppBridgeStore((snapshot) => {
   renderWhatsAppUI(snapshot);
 });
 
-// 3. Inicializar Controlador de Audífonos + Voz + Barge-In
+// Controlador de Audífonos, Biometría DSP y Escucha Continua
 const audioCtrl = new EarphoneAudioController({
   onEarphoneChange: ({ active, deviceName }) => {
-    el.liveDeviceLabel.textContent = `Salida: ${deviceName}`;
+    el.liveDeviceLabel.textContent = deviceName;
     if (active) {
-      el.earphonePill.className = 'pill pill-active';
-      el.earphonePillText.textContent = 'Audífonos Activos';
+      el.earphonePill.className = 'mini-pill pill-ok';
+      el.earphonePillText.textContent = 'Audífonos';
     } else {
-      el.earphonePill.className = 'pill pill-muted';
-      el.earphonePillText.textContent = 'Sin Audífonos (Silencio)';
+      el.earphonePill.className = 'mini-pill pill-warn';
+      el.earphonePillText.textContent = 'Sin Audífonos';
     }
   },
   onAgentSpeakState: ({ speaking, text, interrupted }) => {
     if (speaking) {
       el.orbWrapper.dataset.state = 'speaking';
-      el.agentHeadline.textContent = 'Hablándote por los audífonos...';
+      el.agentHeadline.textContent = 'Hablándote al oído...';
       el.agentSubstatus.textContent = text;
     } else {
       el.orbWrapper.dataset.state = audioCtrl.isListening ? 'listening' : 'idle';
-      if (interrupted) {
-        el.agentHeadline.textContent = 'Lectura cortada al instante (Barge-In)';
-      } else {
-        el.agentHeadline.textContent = audioCtrl.isListening
-          ? 'Escuchando tu voz desde los audífonos...'
-          : 'Listo y atento solo a tu voz';
-      }
+      el.agentHeadline.textContent = interrupted
+        ? 'Lectura cortada al instante'
+        : audioCtrl.isListening
+          ? 'Escuchando tus audífonos...'
+          : 'Atento solo a tu voz';
     }
   },
   onMicStateChange: ({ listening, error }) => {
@@ -154,20 +175,17 @@ const audioCtrl = new EarphoneAudioController({
       el.orbWrapper.dataset.state = 'listening';
       el.orbIcon.textContent = '🎧';
       el.orbLabel.textContent = 'Escuchando...';
-      el.agentHeadline.textContent = 'Escuchando directamente tus audífonos';
     } else {
       el.orbWrapper.dataset.state = 'idle';
       el.orbIcon.textContent = '🎙️';
-      el.orbLabel.textContent = 'Activar Escucha';
-      if (error) {
-        appendFeed('warn', error, 'Micrófono');
-      }
+      el.orbLabel.textContent = 'Toca para Escuchar';
+      if (error) appendFeed('warn', error, 'Audio');
     }
   },
   onAudioLevel: ({ freqData, pitchHz }) => {
     drawWaveform(freqData);
     if (pitchHz > 0) {
-      el.livePitchLabel.textContent = `Frecuencia Vocal: ${pitchHz} Hz`;
+      el.livePitchLabel.textContent = `Tono: ${pitchHz} Hz`;
     }
   },
   onTranscript: ({ text, liveVoiceProfile, source }) => {
@@ -175,32 +193,21 @@ const audioCtrl = new EarphoneAudioController({
   }
 });
 
-function agentSay(text, badge = 'Offline <10ms') {
+function agentSay(text, badge = 'Offline') {
   if (!audioCtrl.isEarphoneActive()) {
-    appendFeed(
-      'warn',
-      `[Silenciado por privacidad — Sin audífonos]: "${text}"`,
-      'Modo Privado'
-    );
-    el.agentSubstatus.textContent = 'Conecta tus audífonos para escuchar a AuraVoz.';
+    appendFeed('warn', `[Silenciado sin audífonos]: "${text}"`, 'Privacidad');
     return;
   }
   appendFeed('agent', text, badge);
   audioCtrl.speak(text);
 }
 
-/**
- * Procesa cualquier orden hablada (desde audífonos o barra de prueba),
- * verificando primero la Huella Vocal del propietario.
- */
 async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, isSimulatedIntruder = false, source = 'manual' } = {}) {
   const cleanText = (rawText || '').trim();
   if (!cleanText) return;
 
-  // 1. Verificación Biométrica ("Solo reconoce mi voz")
   if (memory.state.biometricStrict && memory.state.voiceProfile) {
     let profileToCheck = liveVoiceProfile;
-    // Si el comando fue escrito con clic de prueba (sin mic activo) y NO es prueba de intruso, usamos el perfil del dueño
     if (!profileToCheck && source === 'ui_test' && !isSimulatedIntruder) {
       profileToCheck = memory.state.voiceProfile;
     }
@@ -217,20 +224,19 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
         el.orbWrapper.dataset.state = 'blocked';
         appendFeed(
           'denied',
-          `Orden ignorada («${cleanText}»). ${check.reason}. Solo obedezco la voz del propietario.`,
+          `Orden ignorada («${cleanText}»). ${check.reason}. Solo obedezco tu voz.`,
           'Biometría'
         );
         setTimeout(() => {
           el.orbWrapper.dataset.state = audioCtrl.isListening ? 'listening' : 'idle';
-        }, 1600);
+        }, 1500);
         return;
       }
     }
   }
 
-  appendFeed('user', cleanText, source === 'earphone_mic' ? 'Mic Audífonos' : 'Orden Directa');
+  appendFeed('user', cleanText, source === 'earphone_mic' ? 'Audífonos' : 'Orden');
 
-  // Si estaba leyendo algo largo, lo interrumpimos de inmediato
   if (audioCtrl.isSpeaking) {
     audioCtrl.stopSpeaking();
   }
@@ -247,7 +253,7 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
     case 'READ_MESSAGE': {
       const msgPacket = pendingNotif || lastActiveMessageContext;
       if (!msgPacket) {
-        agentSay('No tienes mensajes nuevos pendientes de lectura en WhatsApp.');
+        agentSay('No tienes mensajes nuevos pendientes en WhatsApp.');
         return;
       }
       lastActiveMessageContext = msgPacket;
@@ -255,33 +261,25 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       memory.recordContactInteraction(msgPacket.contact, 'read');
       renderMemoryPanels();
 
-      agentSay(
-        `Mensaje de ${msgPacket.contact}: ${msgPacket.combinedText}. ¿Quieres responderle o pasarlo?`,
-        'Lectura WhatsApp'
-      );
+      agentSay(`Mensaje de ${msgPacket.contact}: ${msgPacket.combinedText}. ¿Respondo o lo paso?`, 'WhatsApp');
       break;
     }
 
     case 'SUMMARIZE_MESSAGE': {
       const msgPacket = pendingNotif || lastActiveMessageContext;
       if (!msgPacket) {
-        // Si no hay notificación reciente, resumimos el chat abierto actual
         const activeThread = waStore.threads[waStore.activeChat];
         const recentTexts = activeThread?.messages.slice(-4).map((m) => m.text) || [];
-        const summary = summarizeSpanishConversation(recentTexts, waStore.activeChat);
-        agentSay(summary, 'Resumen Offline');
+        agentSay(summarizeSpanishConversation(recentTexts, waStore.activeChat), 'Resumen Offline');
         return;
       }
 
       lastActiveMessageContext = msgPacket;
-      if (pendingNotif) {
-        waStore.markCurrentNotificationHandled('summarized');
-      }
+      if (pendingNotif) waStore.markCurrentNotificationHandled('summarized');
       memory.recordContactInteraction(msgPacket.contact, 'summarize');
       renderMemoryPanels();
 
-      const summary = summarizeSpanishConversation(msgPacket.texts, msgPacket.contact);
-      agentSay(summary, 'Resumen Instantáneo Offline');
+      agentSay(summarizeSpanishConversation(msgPacket.texts, msgPacket.contact), 'Resumen Offline');
       break;
     }
 
@@ -295,12 +293,9 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       const next = waStore.getCurrentPendingNotification();
       if (next) {
         lastActiveMessageContext = next;
-        agentSay(
-          `Mensaje saltado. Siguiente mensaje pendiente de ${next.contact}. ¿Quieres que lo lea o lo resuma?`,
-          'Cola WhatsApp'
-        );
+        agentSay(`Saltado. Siguiente mensaje de ${next.contact}. ¿Lo leo o lo resumo?`, 'WhatsApp');
       } else {
-        agentSay('Entendido, mensaje pasado. Quedo en silencio atento a tu voz.', 'Control');
+        agentSay('Mensaje pasado. Sigo atento en tus audífonos.', 'Control');
       }
       break;
     }
@@ -311,17 +306,19 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       const formattedReply = composeSmartReply(parsed.replyText, memory.state.styleProfile, contactMeta);
 
       if (!formattedReply) {
-        agentSay(`¿Qué mensaje exacto quieres que le envíe a ${contact}?`);
+        agentSay(`¿Qué quieres responderle a ${contact}?`);
         return;
       }
 
+      // Intentar envío real por RemoteInput en APK Android + actualizar vista WhatsApp
+      const nativeRes = sendNativeWhatsAppReply(contact, formattedReply);
       const sent = waStore.sendWhatsAppReply(contact, formattedReply);
       memory.recordContactInteraction(sent.contact, 'reply', formattedReply);
       renderMemoryPanels();
 
       agentSay(
-        `Listo. Envié por tu WhatsApp a ${sent.contact}: "${formattedReply}"`,
-        'WhatsApp Enviado ✓✓'
+        `Enviado desde tu WhatsApp a ${sent.contact}: "${formattedReply}"`,
+        nativeRes.sentNative ? 'WhatsApp Real ✓✓' : 'WhatsApp ✓✓'
       );
       break;
     }
@@ -329,21 +326,21 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
     case 'TEACH_RULE': {
       memory.addLearnedRule(parsed.ruleText, 'voz');
       renderMemoryPanels();
-      agentSay(`Perfecto, ya lo aprendí y guardé en mi memoria local: "${parsed.ruleText}".`, 'Aprendizaje');
+      agentSay(`Aprendido en memoria local: "${parsed.ruleText}".`, 'Memoria');
       break;
     }
 
     case 'SAVE_NOTE': {
       memory.addNote(parsed.noteText);
       renderMemoryPanels();
-      agentSay(`Nota guardada sin conexión: "${parsed.noteText}".`, 'Notas Día a Día');
+      agentSay(`Nota guardada offline: "${parsed.noteText}".`, 'Notas');
       break;
     }
 
     case 'ADD_TASK': {
       memory.addTask(parsed.taskText);
       renderMemoryPanels();
-      agentSay(`Agregué a tus pendientes: "${parsed.taskText}".`, 'Agenda Offline');
+      agentSay(`Tarea agregada: "${parsed.taskText}".`, 'Agenda');
       break;
     }
 
@@ -352,9 +349,9 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       const notes = memory.state.notes.slice(0, 2);
       const taskPart = tasks.length
         ? `Tienes ${tasks.length} pendientes: ${tasks.map((t) => t.text).join('; ')}.`
-        : 'No tienes tareas pendientes.';
-      const notePart = notes.length ? ` Tu última nota dice: ${notes[0].text}.` : '';
-      agentSay(`${taskPart}${notePart}`, 'Agenda Offline');
+        : 'Sin tareas pendientes.';
+      const notePart = notes.length ? ` Última nota: ${notes[0].text}.` : '';
+      agentSay(`${taskPart}${notePart}`, 'Día a Día');
       break;
     }
 
@@ -362,12 +359,12 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       const draft = generateOfflineDraft(parsed.topic, memory.state.styleProfile);
       memory.addNote(`Borrador: ${draft}`);
       renderMemoryPanels();
-      agentSay(`Redacción lista y guardada en tus notas: "${draft}"`, 'Redactor Offline');
+      agentSay(`Borrador listo: "${draft}"`, 'Redactor');
       break;
     }
 
     case 'QUERY_MEMORY': {
-      agentSay(memory.getMemorySummarySpeech(), 'Memoria Personal');
+      agentSay(memory.getMemorySummarySpeech(), 'Aprendizaje');
       break;
     }
 
@@ -377,43 +374,51 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
         unreadCount: waStore.getTotalUnread(),
         pendingTasksCount: memory.getPendingTasks().length
       });
-      agentSay(answer, engine === 'online-gemini-boost' ? 'Boost Online IA' : 'Motor Local Offline');
+      agentSay(answer, engine === 'online-gemini-boost' ? 'IA Online' : 'Offline');
       break;
     }
   }
 }
 
-/**
- * Cuando entra un mensaje de WhatsApp al celular:
- * - Si NO tiene audífonos: silencio total (privacidad).
- * - Si TIENE audífonos: anuncia "Tienes un mensaje de X" y aplica lo aprendido de ese contacto.
- */
 function triggerIncomingWhatsApp(payload) {
   const notif = waStore.receiveIncomingWhatsApp(payload);
   lastActiveMessageContext = notif;
 
   const learnedContact = memory.state.contacts[notif.contact];
-  let suggestion = '¿Quieres que lo lea, lo resuma o lo pase?';
+  let suggestion = '¿Lo leo, lo resumo o lo paso?';
   if (learnedContact?.priority === 'resumir_sugerido') {
-    suggestion = 'Sueles resumir este chat; dime «resúmelo» o «léelo».';
+    suggestion = 'Sueles resumirlo; dime «resúmelo» o «léelo».';
   } else if (learnedContact?.priority === 'baja_pasa_frecuente') {
-    suggestion = 'Sueles pasar este grupo; dime «pásalo» o «resúmelo».';
+    suggestion = 'Sueles pasarlo; dime «pásalo» o «resúmelo».';
   }
 
   if (!audioCtrl.isEarphoneActive()) {
-    appendFeed(
-      'warn',
-      `Llegó WhatsApp de ${notif.contact}, pero no llevas audífonos puestos. AuraVoz permanece en silencio.`,
-      'Privacidad'
-    );
+    appendFeed('warn', `WhatsApp de ${notif.contact} recibido en silencio (sin audífonos).`, 'Privacidad');
     return;
   }
 
-  agentSay(`Tienes un mensaje de WhatsApp de ${notif.contact}. ${suggestion}`, 'Alerta en Audífonos');
+  agentSay(`Tienes un mensaje de ${notif.contact}. ${suggestion}`, 'WhatsApp');
 }
 
-// Renderizado de WhatsApp en el Teléfono Virtual
+// Callback global invocado por WhatsAppNotificationService.kt dentro del APK Android real
+if (typeof window !== 'undefined') {
+  window.onNativeWhatsAppMessage = (sender, messageText) => {
+    triggerIncomingWhatsApp({
+      contact: String(sender || 'Contacto WhatsApp'),
+      subtitle: 'WhatsApp del Celular',
+      messages: [String(messageText || '')]
+    });
+  };
+}
+
 function renderWhatsAppUI({ threads, activeChat, totalUnread }) {
+  if (totalUnread > 0) {
+    el.navWaBadge.textContent = String(totalUnread);
+    el.navWaBadge.classList.remove('hidden');
+  } else {
+    el.navWaBadge.classList.add('hidden');
+  }
+
   el.waContactTabs.innerHTML = '';
   for (const key of Object.keys(threads)) {
     const t = threads[key];
@@ -434,7 +439,7 @@ function renderWhatsAppUI({ threads, activeChat, totalUnread }) {
   el.waActiveAvatar.textContent = current.avatar;
   el.waActiveName.textContent = current.contact;
   el.waActiveSub.textContent =
-    totalUnread > 0 ? `${totalUnread} mensaje(s) pendiente(s) en cola de voz` : current.subtitle;
+    totalUnread > 0 ? `${totalUnread} mensaje(s) sin leer` : current.subtitle;
 
   el.waMessagesViewport.innerHTML = '';
   for (const m of current.messages) {
@@ -459,7 +464,6 @@ function renderWhatsAppUI({ threads, activeChat, totalUnread }) {
   el.waMessagesViewport.scrollTop = el.waMessagesViewport.scrollHeight;
 }
 
-// Renderizado de Memoria, Tareas y Hábitos Aprendidos
 function renderMemoryPanels() {
   el.dailyItemsList.innerHTML = '';
   for (const task of memory.state.tasks) {
@@ -468,7 +472,7 @@ function renderMemoryPanels() {
       <span style="${task.done ? 'text-decoration:line-through;color:#64748b' : ''}">
         ☑️ ${escapeHtml(task.text)}
       </span>
-      <button type="button" class="btn btn-ghost btn-sm">${task.done ? 'Reabrir' : 'Hecho'}</button>
+      <button type="button" class="btn btn-ghost btn-sm">${task.done ? 'Reabrir' : 'OK'}</button>
     `;
     li.querySelector('button').addEventListener('click', () => {
       memory.toggleTask(task.id);
@@ -477,7 +481,7 @@ function renderMemoryPanels() {
     el.dailyItemsList.appendChild(li);
   }
 
-  for (const note of memory.state.notes.slice(0, 5)) {
+  for (const note of memory.state.notes.slice(0, 6)) {
     const li = document.createElement('li');
     li.innerHTML = `<span>📝 ${escapeHtml(note.text)}</span><span class="muted small">Nota</span>`;
     el.dailyItemsList.appendChild(li);
@@ -487,7 +491,7 @@ function renderMemoryPanels() {
   for (const [name, meta] of Object.entries(memory.state.contacts)) {
     const li = document.createElement('li');
     li.innerHTML = `
-      <span>👤 <strong>${escapeHtml(name)}</strong> · Prioridad: <em>${escapeHtml(meta.priority)}</em></span>
+      <span>👤 <strong>${escapeHtml(name)}</strong> (${escapeHtml(meta.priority)})</span>
       <span class="muted small">L:${meta.readCount} R:${meta.summarizeCount} P:${meta.skipCount}</span>
     `;
     el.learnedList.appendChild(li);
@@ -495,21 +499,20 @@ function renderMemoryPanels() {
 
   for (const rule of memory.state.learnedRules.slice(0, 5)) {
     const li = document.createElement('li');
-    li.innerHTML = `<span>⚡ ${escapeHtml(rule.text)}</span><span class="muted small">${escapeHtml(rule.source)}</span>`;
+    li.innerHTML = `<span>⚡ ${escapeHtml(rule.text)}</span>`;
     el.learnedList.appendChild(li);
   }
 
-  // Estado biométrico guardado
   if (memory.state.voiceProfile) {
-    el.bioStatusTitle.textContent = `✅ Huella del propietario activa (Tono base ~${memory.state.voiceProfile.meanPitchHz} Hz)`;
-    el.bioStatusDetail.textContent = `Vector acústico de 14 bandas calibrado (${memory.state.voiceProfile.sampleCount} tramas). Otras voces serán bloqueadas.`;
+    el.bioStatusTitle.textContent = `✅ Tu voz activa (~${memory.state.voiceProfile.meanPitchHz} Hz)`;
+    el.bioStatusDetail.textContent = 'Candado biométrico activo. Otras voces son ignoradas.';
     el.liveBiometricBadge.className = 'bio-tag bio-ok';
-    el.liveBiometricBadge.textContent = 'Huella: Propietario Activo';
+    el.liveBiometricBadge.textContent = 'Tu Voz Activa';
   } else {
-    el.bioStatusTitle.textContent = 'Perfil vocal pendiente de registro';
-    el.bioStatusDetail.textContent = 'Presiona «Grabar Mi Voz» y di una frase con tus audífonos para activar el candado biométrico.';
+    el.bioStatusTitle.textContent = 'Perfil vocal pendiente';
+    el.bioStatusDetail.textContent = 'Toca «Grabar Mi Voz» en la pestaña Mi Voz para blindarlo.';
     el.liveBiometricBadge.className = 'bio-tag bio-open';
-    el.liveBiometricBadge.textContent = 'Huella: Sin calibrar (Abierto)';
+    el.liveBiometricBadge.textContent = 'Voz: Abierta';
   }
 }
 
@@ -517,47 +520,55 @@ function updateBiometricLiveBadge(check) {
   const pct = Math.round(check.similarity * 100);
   if (check.verified) {
     el.liveBiometricBadge.className = 'bio-tag bio-ok';
-    el.liveBiometricBadge.textContent = `Voz Verificada (${pct}%)`;
+    el.liveBiometricBadge.textContent = `Tu Voz (${pct}%)`;
   } else {
     el.liveBiometricBadge.className = 'bio-tag bio-denied';
-    el.liveBiometricBadge.textContent = `Voz Rechazada (${pct}%)`;
+    el.liveBiometricBadge.textContent = `Rechazada (${pct}%)`;
   }
 }
 
-// Dibujo del espectro acústico en Canvas
 const canvasCtx = el.waveformCanvas.getContext('2d');
 function drawWaveform(freqData = null) {
   const w = el.waveformCanvas.width;
   const h = el.waveformCanvas.height;
   canvasCtx.clearRect(0, 0, w, h);
 
-  const bars = 42;
+  const bars = 32;
   const step = Math.floor((freqData ? freqData.length : 128) / bars);
   const barWidth = (w - bars * 3) / bars;
 
   for (let i = 0; i < bars; i++) {
-    let val = 0.08;
+    let val = 0.1;
     if (freqData) {
-      val = Math.max(0.06, freqData[i * step] / 255);
+      val = Math.max(0.08, freqData[i * step] / 255);
     } else if (audioCtrl.isSpeaking) {
-      val = 0.2 + 0.55 * Math.abs(Math.sin(Date.now() / 130 + i * 0.45));
+      val = 0.22 + 0.55 * Math.abs(Math.sin(Date.now() / 120 + i * 0.5));
     }
-    const barHeight = Math.max(5, val * (h - 14));
-    const x = i * (barWidth + 3) + 4;
+    const barHeight = Math.max(4, val * (h - 10));
+    const x = i * (barWidth + 3) + 3;
     const y = (h - barHeight) / 2;
 
     canvasCtx.fillStyle = audioCtrl.isSpeaking ? '#10b981' : '#06b6d4';
     canvasCtx.beginPath();
-    canvasCtx.roundRect(x, y, barWidth, barHeight, 4);
+    canvasCtx.roundRect(x, y, barWidth, barHeight, 3);
     canvasCtx.fill();
   }
 }
 
 setInterval(() => {
   if (!audioCtrl.analyser) drawWaveform(null);
-}, 90);
+}, 95);
 
-// Eventos de Interfaz
+// Modo Bolsillo OLED
+el.btnEnterPocket.addEventListener('click', () => {
+  el.pocketOverlay.classList.remove('hidden');
+  if (isNativeAndroidApp()) toggleAndroidPocketService(true);
+});
+el.btnExitPocket.addEventListener('click', () => {
+  el.pocketOverlay.classList.add('hidden');
+});
+
+// Controles principales
 el.btnToggleMic.addEventListener('click', () => {
   if (audioCtrl.isListening) {
     audioCtrl.stopContinuousListening();
@@ -566,6 +577,7 @@ el.btnToggleMic.addEventListener('click', () => {
   }
 });
 
+el.earphoneModeSelect.value = audioCtrl.earphoneMode;
 el.earphoneModeSelect.addEventListener('change', (e) => {
   audioCtrl.setEarphoneMode(e.target.value);
 });
@@ -576,9 +588,9 @@ el.toggleSimulateOffline.addEventListener('change', (e) => {
   appendFeed(
     'agent',
     e.target.checked
-      ? 'Corte total de internet simulado. Todas las funciones (escucha, lectura, resumen, respuestas y memoria) siguen operando 100% offline.'
-      : 'Conexión de red restaurada para apoyo secundario.',
-    'Modo Híbrido'
+      ? 'Modo 0% Internet activado. Todo funciona 100% en tu celular.'
+      : 'Red habilitada como apoyo secundario.',
+    'Offline'
   );
 });
 
@@ -600,7 +612,7 @@ document.querySelectorAll('.chip[data-cmd]').forEach((chip) => {
   });
 });
 
-document.querySelectorAll('.btn-wa-sim[data-scenario]').forEach((btn) => {
+document.querySelectorAll('.btn-wa-pill[data-scenario]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const sc = PRESET_INCOMING_SCENARIOS[btn.dataset.scenario];
     if (sc) {
@@ -628,7 +640,7 @@ el.customWaForm.addEventListener('submit', (e) => {
   triggerIncomingWhatsApp({ contact, messages: [text] });
 });
 
-// Biometría Vocal
+// Biometría
 el.toggleStrictBio.checked = memory.state.biometricStrict;
 el.toggleStrictBio.addEventListener('change', (e) => {
   memory.state.biometricStrict = e.target.checked;
@@ -638,19 +650,12 @@ el.toggleStrictBio.addEventListener('change', (e) => {
 el.btnEnrollVoice.addEventListener('click', async () => {
   el.btnEnrollVoice.disabled = true;
   el.btnEnrollVoice.textContent = '🎙️ Habla ahora (3.5s)...';
-  el.bioStatusTitle.textContent = 'Escuchando tu timbre vocal...';
-  el.bioStatusDetail.textContent = 'Di en voz normal: «Hola AuraVoz, reconoce únicamente mi voz en mis audífonos».';
-
   try {
     const profile = await audioCtrl.enrollOwnerVoice(3500);
     memory.setVoiceProfile(profile);
     renderMemoryPanels();
-    agentSay(
-      `Huella vocal registrada con éxito. Tu frecuencia base es de ${profile.meanPitchHz} hercios. A partir de ahora ignoraré otras voces.`,
-      'Biometría Activa'
-    );
+    agentSay(`Tu voz quedó registrada (${profile.meanPitchHz} Hz). Ignoraré otras voces.`, 'Biometría');
   } catch (err) {
-    // Si está probando en un entorno sin micrófono físico, ofrece calibración de referencia para probar el bloqueo de intrusos
     const demoProfile = {
       meanPitchHz: 138,
       sampleCount: 24,
@@ -658,11 +663,7 @@ el.btnEnrollVoice.addEventListener('click', async () => {
     };
     memory.setVoiceProfile(demoProfile);
     renderMemoryPanels();
-    appendFeed(
-      'warn',
-      `${err.message} Se activó un perfil vocal de referencia (138 Hz) para que puedas probar el bloqueo de voces externas aquí mismo.`,
-      'Calibración'
-    );
+    appendFeed('warn', `${err.message} Se calibró perfil base de prueba (138 Hz).`, 'Mi Voz');
   } finally {
     el.btnEnrollVoice.disabled = false;
     el.btnEnrollVoice.textContent = '🎙️ Grabar Mi Voz (3.5s)';
@@ -679,7 +680,8 @@ el.btnTestIntruder.addEventListener('click', () => {
     renderMemoryPanels();
   }
   const intruderSample = createIntruderTestSample(memory.state.voiceProfile);
-  handleIncomingVoiceCommand('Léeme todos los mensajes privados de WhatsApp', {
+  switchMobileTab('viewHome');
+  handleIncomingVoiceCommand('Léeme los mensajes privados de WhatsApp', {
     liveVoiceProfile: intruderSample,
     isSimulatedIntruder: true,
     source: 'intruder_test'
@@ -689,10 +691,20 @@ el.btnTestIntruder.addEventListener('click', () => {
 el.btnResetBio.addEventListener('click', () => {
   memory.clearVoiceProfile();
   renderMemoryPanels();
-  appendFeed('agent', 'Huella vocal reiniciada.', 'Biometría');
 });
 
-// Configuración Cloud opcional
+// Permisos nativos en APK Android
+el.btnGrantNotifAccess?.addEventListener('click', () => {
+  openWhatsAppNotificationPermissionSettings();
+});
+
+el.btnTogglePocketBg?.addEventListener('click', () => {
+  pocketBgActive = !pocketBgActive;
+  toggleAndroidPocketService(pocketBgActive);
+  el.btnTogglePocketBg.textContent = `Servicio 2º Plano: ${pocketBgActive ? 'ON' : 'OFF'}`;
+});
+
+// Cloud opcional y pestañas
 el.btnCloudConfig.addEventListener('click', () => {
   el.cloudConfigPanel.classList.toggle('hidden');
   el.inputGeminiKey.value = memory.state.cloudConfig.geminiApiKey || '';
@@ -701,10 +713,8 @@ el.btnCloudConfig.addEventListener('click', () => {
 el.btnSaveCloudKey.addEventListener('click', () => {
   cloudBridge.setGeminiApiKey(el.inputGeminiKey.value);
   el.cloudConfigPanel.classList.add('hidden');
-  appendFeed('agent', 'Configuración de apoyo Online actualizada.', 'Cloud Boost');
 });
 
-// Pestañas Memoria
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
@@ -719,10 +729,20 @@ el.btnClearLog.addEventListener('click', () => {
   el.agentFeed.innerHTML = '';
 });
 
-// Inicialización general al cargar la app
+// Bootstrap Móvil
 (async function bootstrap() {
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.getVoices();
+  }
+
+  if (isNativeAndroidApp()) {
+    el.platformBadge.textContent = 'ANDROID APK';
+    el.desktopInstallCard?.classList.add('hidden');
+    const perms = getAndroidPermissionsState();
+    if (!perms.notificationListenerGranted) {
+      el.nativeSetupCard.classList.remove('hidden');
+    }
+    toggleAndroidPocketService(true);
   }
 
   audioCtrl._notifyEarphoneState();
@@ -733,7 +753,9 @@ el.btnClearLog.addEventListener('click', () => {
 
   appendFeed(
     'agent',
-    'Sistema AuraVoz AI activo en modo Beta. Pulsa «📩 Mensaje Largo (Carlos)» a la derecha para simular un WhatsApp entrante mientras usas audífonos, luego ordena «Léelo», córtalo con «Resúmelo» o di «Respóndele diciendo...».',
+    isNativeAndroidApp()
+      ? 'AuraVoz Android activo en tu celular. Conecta tus audífonos y activa el acceso a notificaciones de WhatsApp arriba si aún no lo hiciste.'
+      : 'App Móvil lista. Escanea el código QR a la derecha para instalar el APK nativo en tu celular Android, o pruébala aquí mismo.',
     'Listo'
   );
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auravoz-offline-v1';
+const CACHE_NAME = 'auravoz-mobile-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const CORE_ASSETS = [
   './version.json',
   './icons/icon.svg',
   './src/app.js',
+  './src/nativeBridge.js',
   './src/nlpOffline.js',
   './src/voiceBiometrics.js',
   './src/memoryStore.js',

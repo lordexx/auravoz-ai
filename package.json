@@ -1,12 +1,13 @@
 {
   "name": "auravoz-ai",
-  "version": "0.1.0-beta.1",
-  "description": "AuraVoz AI — Agente IA de Voz Manos Libres Offline-First para Audífonos y Control de WhatsApp",
+  "version": "0.2.0-mobile",
+  "description": "AuraVoz AI — App Móvil Android & PWA Offline-First para Audífonos y Control de WhatsApp",
   "type": "module",
   "scripts": {
     "start": "node scripts/server.mjs",
     "dev": "node scripts/server.mjs",
     "build": "node scripts/build.mjs",
+    "build:apk": "node scripts/build-apk.mjs",
     "test": "node --test tests/agent.test.mjs",
     "ota:push": "node scripts/ota-push.mjs"
   },

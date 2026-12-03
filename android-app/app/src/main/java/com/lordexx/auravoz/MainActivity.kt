@@ -1,0 +1,348 @@
+package com.lordexx.auravoz
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
+import java.util.Locale
+
+class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+
+    private lateinit var webView: WebView
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var keepNativeListening = false
+    private var pocketServiceActive = false
+
+    private val whatsappReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == WhatsAppNotificationService.ACTION_WHATSAPP_INCOMING) {
+                val sender = intent.getStringExtra("sender") ?: return
+                val message = intent.getStringExtra("message") ?: return
+                val jsSender = JSONObject.quote(sender)
+                val jsMsg = JSONObject.quote(message)
+                runOnUiThread {
+                    webView.evaluateJavascript(
+                        "window.onNativeWhatsAppMessage && window.onNativeWhatsAppMessage($jsSender, $jsMsg);",
+                        null
+                    )
+                }
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            pushEarphoneStateToJs()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            pushEarphoneStateToJs()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        window.statusBarColor = Color.parseColor("#050911")
+        window.navigationBarColor = Color.parseColor("#050911")
+
+        tts = TextToSpeech(this, this)
+
+        webView = WebView(this)
+        setContentView(webView)
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
+
+        webView.addJavascriptInterface(AuraVozJsBridge(), "AuraVozAndroid")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                return assetLoader.shouldInterceptRequest(request.url)
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                runOnUiThread {
+                    request.grant(request.resources)
+                }
+            }
+        }
+
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
+
+        val filter = IntentFilter(WhatsAppNotificationService.ACTION_WHATSAPP_INCOMING)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(whatsappReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(whatsappReceiver, filter)
+        }
+
+        webView.loadUrl("https://appassets.androidplatform.net/assets/public/index.html")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pushEarphoneStateToJs()
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val res = tts?.setLanguage(Locale("es", "ES"))
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts?.setLanguage(Locale("es", "US"))
+            }
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    runOnUiThread {
+                        webView.evaluateJavascript("window.onAuraVozNativeTtsDone && window.onAuraVozNativeTtsDone();", null)
+                    }
+                }
+                override fun onError(utteranceId: String?) {
+                    runOnUiThread {
+                        webView.evaluateJavascript("window.onAuraVozNativeTtsDone && window.onAuraVozNativeTtsDone();", null)
+                    }
+                }
+            })
+            ttsReady = true
+        }
+    }
+
+    private fun pushEarphoneStateToJs() {
+        val (connected, name) = WhatsAppNotificationService.hasHeadphonesConnected(this)
+        val jsName = JSONObject.quote(name)
+        runOnUiThread {
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.onAuraVozEarphoneState && window.onAuraVozEarphoneState($connected, $jsName);",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun isNotificationListenerEnabled(): Boolean {
+        val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
+        return flat.contains(packageName)
+    }
+
+    private fun startNativeRecognizerCycle() {
+        if (!keepNativeListening) return
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+
+        if (speechRecognizer == null) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                        if (!partial.isNullOrBlank()) {
+                            val q = JSONObject.quote(partial)
+                            webView.evaluateJavascript(
+                                "window.onAuraVozNativeSpeechResult && window.onAuraVozNativeSpeechResult($q, false);",
+                                null
+                            )
+                        }
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val best = results
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                        if (!best.isNullOrBlank()) {
+                            val q = JSONObject.quote(best)
+                            webView.evaluateJavascript(
+                                "window.onAuraVozNativeSpeechResult && window.onAuraVozNativeSpeechResult($q, true);",
+                                null
+                            )
+                        }
+                        if (keepNativeListening) {
+                            webView.postDelayed({ startNativeRecognizerCycle() }, 250)
+                        }
+                    }
+
+                    override fun onError(error: Int) {
+                        if (keepNativeListening) {
+                            webView.postDelayed({ startNativeRecognizerCycle() }, 450)
+                        }
+                    }
+                })
+            }
+        }
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-ES")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // Preferencia Offline activa para que funcione incluso sin conexión a internet si el paquete español está en el celular
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        }
+        try {
+            speechRecognizer?.startListening(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    inner class AuraVozJsBridge {
+
+        @JavascriptInterface
+        fun getSystemStatusJson(): String {
+            val (earConnected, earName) = WhatsAppNotificationService.hasHeadphonesConnected(this@MainActivity)
+            val micOk = ContextCompat.checkSelfPermission(
+                this@MainActivity,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+
+            return JSONObject().apply {
+                put("notificationListenerGranted", isNotificationListenerEnabled())
+                put("micGranted", micOk)
+                put("earphonesHardwareConnected", earConnected)
+                put("audioDeviceName", earName)
+                put("pocketServiceRunning", pocketServiceActive)
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun areEarphonesConnected(): Boolean {
+            return WhatsAppNotificationService.hasHeadphonesConnected(this@MainActivity).first
+        }
+
+        @JavascriptInterface
+        fun getConnectedAudioDeviceName(): String {
+            return WhatsAppNotificationService.hasHeadphonesConnected(this@MainActivity).second
+        }
+
+        @JavascriptInterface
+        fun openNotificationListenerSettings() {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        }
+
+        @JavascriptInterface
+        fun requestRuntimePermissions() {
+            val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            ActivityCompat.requestPermissions(this@MainActivity, perms.toTypedArray(), 201)
+        }
+
+        @JavascriptInterface
+        fun speakOfflineSpanish(text: String) {
+            if (!ttsReady) return
+            val params = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+            }
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "auravoz-${System.currentTimeMillis()}")
+        }
+
+        @JavascriptInterface
+        fun stopSpeaking() {
+            tts?.stop()
+        }
+
+        @JavascriptInterface
+        fun startOfflineSpeechListening() {
+            runOnUiThread {
+                keepNativeListening = true
+                startNativeRecognizerCycle()
+            }
+        }
+
+        @JavascriptInterface
+        fun stopOfflineSpeechListening() {
+            runOnUiThread {
+                keepNativeListening = false
+                speechRecognizer?.stopListening()
+                speechRecognizer?.destroy()
+                speechRecognizer = null
+            }
+        }
+
+        @JavascriptInterface
+        fun replyToWhatsApp(contact: String, message: String): Boolean {
+            return WhatsAppNotificationService.replyToWhatsAppContact(this@MainActivity, contact, message)
+        }
+
+        @JavascriptInterface
+        fun setForegroundPocketService(enable: Boolean) {
+            pocketServiceActive = enable
+            val svc = Intent(this@MainActivity, EarphoneForegroundService::class.java)
+            if (enable) {
+                ContextCompat.startForegroundService(this@MainActivity, svc)
+            } else {
+                stopService(svc)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try {
+            unregisterReceiver(whatsappReceiver)
+        } catch (_: Exception) {}
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        tts?.shutdown()
+        speechRecognizer?.destroy()
+    }
+}

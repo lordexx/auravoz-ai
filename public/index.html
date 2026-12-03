@@ -2,252 +2,315 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#070b14" />
-  <title>AuraVoz AI — Agente de Voz en Audífonos (Beta Offline-First)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#050911" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>AuraVoz AI — App Móvil de Voz en Audífonos</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- Barra Superior de Estado, Conexión Offline y Sincronización GitHub OTA -->
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-logo" aria-hidden="true">
-        <svg viewBox="0 0 36 36" fill="none">
-          <path d="M8 20v-2a10 10 0 0 1 20 0v2" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-          <rect x="5" y="18" width="5" height="10" rx="2.5" fill="currentColor"/>
-          <rect x="26" y="18" width="5" height="10" rx="2.5" fill="currentColor"/>
-          <path d="M14 22v-6m4 9v-11m4 8v-5" stroke="#34d399" stroke-width="2.2" stroke-linecap="round"/>
-        </svg>
-      </div>
-      <div>
-        <h1>AuraVoz AI <span class="badge-beta">FASE BETA</span></h1>
-        <p class="subtitle">Agente IA Manos Libres para Audífonos · Offline-First + Control WhatsApp</p>
-      </div>
+  <!-- Modo Bolsillo OLED (Pantalla negra antitoques cuando llevas el celular guardado con audífonos) -->
+  <div id="pocketOverlay" class="pocket-overlay hidden">
+    <div class="pocket-content">
+      <div class="pocket-pulse">🎧</div>
+      <strong>Modo Bolsillo Activo</strong>
+      <p>AuraVoz AI te escucha desde tus audífonos sin gastar pantalla.</p>
+      <button type="button" id="btnExitPocket" class="btn-unlock-pocket">Toca aquí para desbloquear pantalla</button>
     </div>
-
-    <div class="status-cluster">
-      <div id="earphonePill" class="pill pill-active" title="Estado de los audífonos">
-        <span class="dot"></span>
-        <span id="earphonePillText">Audífonos Activos</span>
-      </div>
-
-      <div id="networkPill" class="pill pill-online" title="Motor Híbrido Local / Internet">
-        <span class="dot"></span>
-        <span id="networkPillText">Motor Local + Red Lista</span>
-      </div>
-
-      <a id="githubSyncBadge" href="https://github.com/lordexx/auravoz-ai" target="_blank" rel="noopener" class="pill pill-github" title="Conectado a GitHub OTA">
-        <span>GitHub OTA:</span>
-        <strong id="otaVersionLabel">v0.1.0-beta.1</strong>
-      </a>
-    </div>
-  </header>
-
-  <!-- Banner de actualización automática OTA cuando llega un push desde Antigravity -->
-  <div id="otaBanner" class="ota-banner hidden">
-    <span>Nueva actualización detectada desde GitHub lista para aplicar.</span>
-    <button id="btnApplyOta" class="btn btn-primary btn-sm">Actualizar App Ahora</button>
   </div>
 
-  <main class="workspace-grid">
-    <!-- COLUMNA IZQUIERDA: CABINA DEL AGENTE EN AUDÍFONOS + BIOMETRÍA + MEMORIA -->
-    <section class="cockpit-column">
-      <!-- Tarjeta Principal: Núcleo de Voz y Audífonos -->
-      <div class="card hero-card">
-        <div class="hero-header">
+  <div class="layout-shell">
+    <!-- APP MÓVIL PRINCIPAL (Ocupa 100% de la pantalla en el celular; se ve como smartphone en PC) -->
+    <main class="mobile-app-shell">
+      <!-- Cabecera Compacta de App Móvil -->
+      <header class="mobile-header">
+        <div class="app-brand">
+          <div class="app-icon-mini">🎧</div>
           <div>
-            <span class="eyebrow">ESCUCHA DIRECTA DESDE TUS AUDÍFONOS</span>
-            <h2 id="agentHeadline">Listo y atento solo a tu voz</h2>
-            <p id="agentSubstatus" class="muted">
-              Cuando llegue un WhatsApp y tengas los audífonos puestos, te avisaré sin que toques el celular.
-            </p>
+            <h1>AuraVoz <span id="platformBadge" class="badge-chip">MÓVIL</span></h1>
+            <span id="liveDeviceLabel" class="device-sub">Audífonos Activos</span>
           </div>
-          <div class="controls-row">
-            <label class="select-label">
-              Modo Audífonos:
-              <select id="earphoneModeSelect" class="input-select">
-                <option value="force_on">Simular Audífonos Puestos (Prueba)</option>
-                <option value="auto">Detección Real Bluetooth / Cable</option>
-                <option value="force_off">Sin Audífonos (Modo Privado)</option>
+        </div>
+        <div class="header-pills">
+          <span id="earphonePill" class="mini-pill pill-ok">
+            <i class="dot"></i> <span id="earphonePillText">Audífonos</span>
+          </span>
+          <span id="networkPill" class="mini-pill pill-net">
+            <i class="dot"></i> <span id="networkPillText">Offline OK</span>
+          </span>
+        </div>
+      </header>
+
+      <!-- Aviso OTA Automático -->
+      <div id="otaBanner" class="ota-strip hidden">
+        <span>⚡ Nueva mejora lista desde GitHub</span>
+        <button id="btnApplyOta" class="btn-xs">Actualizar</button>
+      </div>
+
+      <!-- Tarjeta de Permisos Reales Android (Se activa automáticamente dentro del APK en el celular) -->
+      <div id="nativeSetupCard" class="native-setup-card hidden">
+        <div>
+          <strong>📲 Conectar con tu WhatsApp Real</strong>
+          <p>Activa el permiso de notificaciones en tu Android para leer y responder tus chats reales con audífonos.</p>
+        </div>
+        <div class="native-setup-actions">
+          <button type="button" id="btnGrantNotifAccess" class="btn btn-primary btn-sm">Activar Acceso WhatsApp</button>
+          <button type="button" id="btnTogglePocketBg" class="btn btn-ghost btn-sm">Servicio 2º Plano: ON</button>
+        </div>
+      </div>
+
+      <!-- CONTENEDOR DE VISTAS MÓVILES -->
+      <div class="mobile-views">
+        <!-- PESTAÑA 1: AGENTE EN AUDÍFONOS (HOME) -->
+        <section id="viewHome" class="m-view active">
+          <div class="orb-hero">
+            <p id="agentHeadline" class="hero-state-title">Atento solo a tu voz</p>
+            <p id="agentSubstatus" class="hero-state-sub">
+              Guarda el celular en el bolsillo. Si llega un WhatsApp con audífonos puestos, te avisaré al oído.
+            </p>
+
+            <div id="orbWrapper" class="orb-wrapper" data-state="idle">
+              <button id="btnToggleMic" class="orb-button" aria-label="Activar o pausar escucha en audífonos">
+                <span id="orbIcon" class="orb-icon">🎙️</span>
+                <span id="orbLabel" class="orb-label">Toca para Escuchar</span>
+              </button>
+            </div>
+
+            <canvas id="waveformCanvas" width="340" height="58"></canvas>
+
+            <div class="quick-status-strip">
+              <span id="livePitchLabel">Tono: -- Hz</span>
+              <span id="liveBiometricBadge" class="bio-tag bio-open">Voz: Abierta</span>
+              <button type="button" id="btnEnterPocket" class="pocket-btn">🌑 Modo Bolsillo</button>
+            </div>
+          </div>
+
+          <!-- Acciones Táctiles Rápidas y Comandos de Voz -->
+          <div class="voice-actions-box">
+            <div class="quick-chips-scroll">
+              <button type="button" class="chip" data-cmd="Léelo">🗣️ Léelo</button>
+              <button type="button" class="chip chip-warn" data-cmd="Resúmelo">⚡ Resúmelo</button>
+              <button type="button" class="chip" data-cmd="Pásalo">⏭️ Pásalo</button>
+              <button type="button" class="chip chip-accent" data-cmd="Por favor respóndele directamente diciendo que llego en 15 minutos">
+                💬 «Llego en 15 min»
+              </button>
+              <button type="button" id="btnStopReading" class="chip chip-stop">⏹ Cortar Voz</button>
+            </div>
+
+            <form id="voiceCommandForm" class="mobile-cmd-form">
+              <input
+                id="voiceCommandInput"
+                type="text"
+                autocomplete="off"
+                placeholder="Habla por audífonos o dicta orden aquí..."
+              />
+              <button type="submit" class="btn-send" aria-label="Enviar orden">➤</button>
+            </form>
+          </div>
+
+          <!-- Bitácora Reciente en Audífonos -->
+          <div class="feed-section">
+            <div class="section-head">
+              <span>Actividad en tus audífonos</span>
+              <button type="button" id="btnClearLog" class="link-btn">Limpiar</button>
+            </div>
+            <div id="agentFeed" class="agent-feed"></div>
+          </div>
+        </section>
+
+        <!-- PESTAÑA 2: WHATSAPP CONECTADO -->
+        <section id="viewWhatsapp" class="m-view hidden">
+          <div class="wa-mobile-card">
+            <div class="wa-sim-bar">
+              <span class="wa-sim-title">Probar llegada de mensaje al celular:</span>
+              <div class="wa-sim-btns">
+                <button type="button" class="btn-wa-pill" data-scenario="long_partner">+ Largo (Carlos)</button>
+                <button type="button" class="btn-wa-pill" data-scenario="quick_family">+ Mamá</button>
+                <button type="button" class="btn-wa-pill" data-scenario="noisy_group">+ Grupo</button>
+                <button type="button" id="btnToggleCustomWa" class="btn-wa-pill btn-wa-ghost">+ Otro</button>
+              </div>
+              <form id="customWaForm" class="custom-wa-form hidden">
+                <input type="text" id="customWaSender" placeholder="Contacto (ej: Jefe)" required />
+                <input type="text" id="customWaText" placeholder="Mensaje entrante de WhatsApp..." required />
+                <button type="submit" class="btn btn-primary btn-sm">Simular Entrada</button>
+              </form>
+            </div>
+
+            <div class="wa-header">
+              <div id="waContactTabs" class="wa-tabs"></div>
+              <div class="wa-active-contact">
+                <div id="waActiveAvatar" class="wa-avatar">CS</div>
+                <div>
+                  <strong id="waActiveName">Carlos Socio</strong>
+                  <span id="waActiveSub" class="wa-sub">en línea</span>
+                </div>
+              </div>
+            </div>
+
+            <div id="waMessagesViewport" class="wa-messages"></div>
+          </div>
+        </section>
+
+        <!-- PESTAÑA 3: BIOMETRÍA DE VOZ (SOLO TU VOZ) -->
+        <section id="viewVoice" class="m-view hidden">
+          <div class="m-card">
+            <div class="row-between">
+              <h3>🔐 Reconocer Solo Mi Voz</h3>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggleStrictBio" checked />
+                <span>Estricto</span>
+              </label>
+            </div>
+            <p class="muted small mt-6">
+              AuraVoz analiza tu frecuencia vocal fundamental (F<sub>0</sub>) y 10 bandas de timbre desde tus audífonos para ignorar a otras personas.
+            </p>
+
+            <div id="bioStatusBox" class="bio-status-box">
+              <strong id="bioStatusTitle">Perfil vocal pendiente</strong>
+              <span id="bioStatusDetail">Toca «Grabar Mi Voz» y habla con normalidad durante 3.5 segundos.</span>
+            </div>
+
+            <div class="stack-btns">
+              <button type="button" id="btnEnrollVoice" class="btn btn-primary">🎙️ Grabar Mi Voz (3.5s)</button>
+              <button type="button" id="btnTestIntruder" class="btn btn-danger">🚫 Probar Voz de Otra Persona (Intruso)</button>
+              <button type="button" id="btnResetBio" class="btn btn-ghost">Reiniciar Huella Vocal</button>
+            </div>
+          </div>
+
+          <div class="m-card mt-12">
+            <h3>🎧 Configuración de Audífonos e Internet</h3>
+            <label class="field-block mt-8">
+              <span class="small muted">Detección de Audífonos:</span>
+              <select id="earphoneModeSelect" class="input-select full-w">
+                <option value="auto">Automático Real (Bluetooth / Cable del Celular)</option>
+                <option value="force_on">Simular Audífonos Conectados (Prueba Rápida)</option>
+                <option value="force_off">Forzar Silencio (Sin Audífonos)</option>
               </select>
             </label>
-            <label class="toggle-switch" title="Prueba extrema sin conexión a Internet">
+
+            <label class="toggle-switch mt-12">
               <input type="checkbox" id="toggleSimulateOffline" />
-              <span>Simular 0% Internet</span>
+              <span>Modo Extremo 0% Internet (100% Local)</span>
             </label>
           </div>
-        </div>
+        </section>
 
-        <!-- Visualizador Acústico en Vivo + Botón Principal de Escucha -->
-        <div class="visualizer-stage">
-          <div id="orbWrapper" class="orb-wrapper" data-state="idle">
-            <button id="btnToggleMic" class="orb-button" title="Activar o pausar escucha continua en audífonos">
-              <span id="orbIcon" class="orb-icon">🎙️</span>
-              <span id="orbLabel" class="orb-label">Activar Escucha</span>
-            </button>
-          </div>
-          <div class="waveform-box">
-            <canvas id="waveformCanvas" width="520" height="86"></canvas>
-            <div class="live-metrics">
-              <span id="liveDeviceLabel">Salida: Audífonos Simulados</span>
-              <span id="livePitchLabel">Frecuencia Vocal: -- Hz</span>
-              <span id="liveBiometricBadge" class="bio-tag bio-open">Huella: Sin calibrar (Abierto)</span>
+        <!-- PESTAÑA 4: CEREBRO, DÍA A DÍA Y ACTUALIZACIONES OTA -->
+        <section id="viewBrain" class="m-view hidden">
+          <div class="m-card">
+            <div class="row-between">
+              <h3>🧠 Día a Día y Aprendizaje</h3>
+              <button type="button" id="btnCloudConfig" class="btn btn-ghost btn-sm">☁️ IA Online</button>
+            </div>
+
+            <div id="cloudConfigPanel" class="cloud-panel hidden">
+              <span class="small muted">API Key Gemini opcional (solo apoyo cuando hay internet):</span>
+              <div class="inline-input">
+                <input type="password" id="inputGeminiKey" placeholder="AIzaSy..." />
+                <button type="button" id="btnSaveCloudKey" class="btn btn-primary btn-sm">OK</button>
+              </div>
+            </div>
+
+            <div class="tabs-mini mt-8">
+              <button type="button" class="tab-btn active" data-tab="tabTasks">Notas y Tareas</button>
+              <button type="button" class="tab-btn" data-tab="tabLearned">Lo Aprendido de Mí</button>
+            </div>
+
+            <div id="tabTasks">
+              <ul id="dailyItemsList" class="compact-list"></ul>
+            </div>
+            <div id="tabLearned" class="hidden">
+              <ul id="learnedList" class="compact-list"></ul>
             </div>
           </div>
-        </div>
 
-        <!-- Barra de Comandos de Voz (Micrófono o Simulación Escrita / 1-Clic) -->
-        <form id="voiceCommandForm" class="command-bar">
-          <input
-            id="voiceCommandInput"
-            type="text"
-            autocomplete="off"
-            placeholder="Habla por tus audífonos o escribe aquí tu orden de voz (ej: «léelo», «resúmelo», «respóndele diciendo llego en 10»)..."
+          <div class="m-card mt-12">
+            <div class="row-between">
+              <h3>🔄 Conectado con GitHub OTA</h3>
+              <span id="otaVersionLabel" class="badge-chip">v0.2.0-mobile</span>
+            </div>
+            <p class="muted small mt-6">
+              Cada mejora enviada desde Antigravity a <code>lordexx/auravoz-ai</code> llega directo a tu celular.
+            </p>
+            <div class="stack-btns mt-8">
+              <a href="https://github.com/lordexx/auravoz-ai/releases/latest/download/AuraVoz-AI.apk" class="btn btn-primary text-center">
+                📥 Descargar / Actualizar APK Android
+              </a>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- BARRA DE NAVEGACIÓN INFERIOR NATIVA DEL CELULAR -->
+      <nav class="bottom-nav" aria-label="Navegación móvil">
+        <button type="button" class="nav-item active" data-view="viewHome">
+          <span class="nav-ico">🎧</span>
+          <span>Escucha</span>
+        </button>
+        <button type="button" class="nav-item" data-view="viewWhatsapp">
+          <span class="nav-ico">💬</span>
+          <span>WhatsApp <b id="navWaBadge" class="nav-badge hidden">0</b></span>
+        </button>
+        <button type="button" class="nav-item" data-view="viewVoice">
+          <span class="nav-ico">🔐</span>
+          <span>Mi Voz</span>
+        </button>
+        <button type="button" class="nav-item" data-view="viewBrain">
+          <span class="nav-ico">🧠</span>
+          <span>Cerebro</span>
+        </button>
+      </nav>
+    </main>
+
+    <!-- PANEL LATERAL SOLO EN PC: CÓDIGO QR + DESCARGA DIRECTA DEL APK PARA TU CELULAR -->
+    <aside id="desktopInstallCard" class="desktop-install-aside">
+      <div class="install-box">
+        <span class="eyebrow">LISTO PARA TU CELULAR</span>
+        <h2>📲 Pásalo a tu Teléfono Ahora</h2>
+        <p class="muted small">
+          Escanea el código QR con la cámara de tu celular para descargar e instalar el <strong>APK Nativo de Android</strong> con control real de WhatsApp y audífonos en segundo plano:
+        </p>
+
+        <div class="qr-frame">
+          <img
+            id="qrCodeImg"
+            src="https://api.qrserver.com/v1/create-qr-code/?size=210x210&margin=8&data=https%3A%2F%2Fgithub.com%2Flordexx%2Fauravoz-ai%2Freleases%2Flatest%2Fdownload%2FAuraVoz-AI.apk"
+            alt="Código QR para descargar AuraVoz-AI.apk en tu celular"
+            width="196"
+            height="196"
           />
-          <button type="submit" class="btn btn-primary">Enviar Orden</button>
-          <button type="button" id="btnStopReading" class="btn btn-ghost" title="Cortar audio inmediatamente">⏹ Cortar</button>
-        </form>
-
-        <!-- Chips de Órdenes Rápidas para probar cada flujo al instante -->
-        <div class="quick-commands">
-          <span class="quick-title">Probar orden de voz con 1 clic:</span>
-          <button type="button" class="chip" data-cmd="Léelo">🗣️ «Léelo»</button>
-          <button type="button" class="chip chip-warn" data-cmd="Resúmelo">⚡ «Resúmelo» (Interrumpir)</button>
-          <button type="button" class="chip" data-cmd="Pásalo">⏭️ «Pásalo»</button>
-          <button type="button" class="chip chip-accent" data-cmd="Por favor respóndele directamente diciendo que confirmo la reunión de las 5 PM y apruebo el presupuesto">
-            💬 «Respóndele confirmando...»
-          </button>
-          <button type="button" class="chip" data-cmd="Anota revisar costos de lanzamiento el viernes">📝 «Anota revisar...»</button>
-          <button type="button" class="chip" data-cmd="¿Qué has aprendido de mí?">🧠 «¿Qué aprendiste?»</button>
-        </div>
-      </div>
-
-      <!-- Tarjeta de Biometría Vocal ("Solo reconoce mi voz") + Consola de Conversación -->
-      <div class="subgrid-two">
-        <!-- Panel Biométrico -->
-        <div class="card">
-          <div class="card-title-row">
-            <h3>🔐 Biometría: Solo Mi Voz</h3>
-            <label class="toggle-switch">
-              <input type="checkbox" id="toggleStrictBio" checked />
-              <span>Filtro Estricto</span>
-            </label>
-          </div>
-          <p class="muted small">
-            Registra tu timbre y frecuencia vocal (F<sub>0</sub> + espectro formante) para que AuraVoz ignore voces de otras personas alrededor.
-          </p>
-
-          <div id="bioStatusBox" class="bio-status-box">
-            <strong id="bioStatusTitle">Perfil vocal pendiente de registro</strong>
-            <span id="bioStatusDetail">En modo inicial acepta tus comandos para que pruebes rápido. Registra tu voz abajo para blindarlo.</span>
-          </div>
-
-          <div class="btn-group">
-            <button type="button" id="btnEnrollVoice" class="btn btn-primary btn-sm">
-              🎙️ Grabar Mi Voz (3.5s)
-            </button>
-            <button type="button" id="btnTestIntruder" class="btn btn-danger btn-sm" title="Simula que otra persona intenta dar una orden">
-              🚫 Simular Otra Voz (Intruso)
-            </button>
-            <button type="button" id="btnResetBio" class="btn btn-ghost btn-sm">Reiniciar</button>
-          </div>
         </div>
 
-        <!-- Panel Cerebro Aprendizaje & Día a Día -->
-        <div class="card">
-          <div class="card-title-row">
-            <h3>🧠 Memoria y Día a Día (Offline)</h3>
-            <button type="button" id="btnCloudConfig" class="btn btn-ghost btn-sm">⚙️ Boost IA Online</button>
-          </div>
-
-          <div id="cloudConfigPanel" class="cloud-panel hidden">
-            <label class="small">Clave API Gemini opcional (solo se usa cuando hay internet en consultas abiertas):</label>
-            <div class="inline-input">
-              <input type="password" id="inputGeminiKey" placeholder="AIzaSy... (Opcional)" />
-              <button type="button" id="btnSaveCloudKey" class="btn btn-primary btn-sm">Guardar</button>
-            </div>
-          </div>
-
-          <div class="tabs-mini">
-            <button type="button" class="tab-btn active" data-tab="tabTasks">Tareas y Notas</button>
-            <button type="button" class="tab-btn" data-tab="tabLearned">Hábitos Aprendidos</button>
-          </div>
-
-          <div id="tabTasks" class="tab-pane active">
-            <ul id="dailyItemsList" class="compact-list"></ul>
-          </div>
-          <div id="tabLearned" class="tab-pane hidden">
-            <ul id="learnedList" class="compact-list"></ul>
-          </div>
-        </div>
-      </div>
-
-      <!-- Historial en Vivo del Agente IA -->
-      <div class="card log-card">
-        <div class="card-title-row">
-          <h3>🎧 Bitácora en Tiempo Real (Audífonos ↔ AuraVoz)</h3>
-          <button type="button" id="btnClearLog" class="btn btn-ghost btn-sm">Limpiar</button>
-        </div>
-        <div id="agentFeed" class="agent-feed"></div>
-      </div>
-    </section>
-
-    <!-- COLUMNA DERECHA: SIMULADOR Y PUENTE WHATSAPP EN VIVO -->
-    <aside class="phone-column">
-      <div class="phone-frame">
-        <div class="phone-notch">
-          <span>📱 Tu Celular (Pantalla Bloqueada / En el Bolsillo)</span>
+        <div class="stack-btns">
+          <a
+            href="./download/AuraVoz-AI.apk"
+            download="AuraVoz-AI.apk"
+            class="btn btn-primary text-center"
+          >
+            ⬇️ Descargar APK Android (.apk)
+          </a>
+          <a
+            href="https://github.com/lordexx/auravoz-ai/releases/latest"
+            target="_blank"
+            rel="noopener"
+            class="btn btn-ghost text-center"
+          >
+            🔗 Ver Release en GitHub (lordexx)
+          </a>
         </div>
 
-        <!-- Disparadores de prueba de mensajes entrantes -->
-        <div class="wa-sim-triggers">
-          <span class="trigger-label">Simular llegada de WhatsApp ahora:</span>
-          <div class="trigger-buttons">
-            <button type="button" class="btn-wa-sim" data-scenario="long_partner">
-              📩 Mensaje Largo (Carlos)
-            </button>
-            <button type="button" class="btn-wa-sim" data-scenario="quick_family">
-              📩 Mensaje Mamá
-            </button>
-            <button type="button" class="btn-wa-sim" data-scenario="noisy_group">
-              📩 Grupo Ruidoso
-            </button>
-            <button type="button" id="btnToggleCustomWa" class="btn-wa-sim btn-wa-outline">
-              ✏️ Personalizado
-            </button>
-          </div>
-
-          <form id="customWaForm" class="custom-wa-form hidden">
-            <input type="text" id="customWaSender" placeholder="Nombre del contacto (ej: Cliente Ana)" required />
-            <textarea id="customWaText" rows="2" placeholder="Escribe el mensaje entrante de WhatsApp..." required></textarea>
-            <button type="submit" class="btn btn-primary btn-sm">Recibir en WhatsApp</button>
-          </form>
-        </div>
-
-        <!-- Cabecera estilo WhatsApp -->
-        <div class="wa-header">
-          <div class="wa-tabs" id="waContactTabs"></div>
-          <div class="wa-active-contact">
-            <div id="waActiveAvatar" class="wa-avatar">CS</div>
-            <div>
-              <strong id="waActiveName">Carlos Socio</strong>
-              <span id="waActiveSub" class="wa-sub">en línea</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Hilo de mensajes de WhatsApp -->
-        <div id="waMessagesViewport" class="wa-messages"></div>
-
-        <!-- Pie informativo del puente nativo -->
-        <div class="wa-footer-note">
-          <span>⚡ Conectado al motor de control por voz · Respuestas automáticas con <strong>✓✓ AuraVoz</strong></span>
-        </div>
+        <ol class="install-steps">
+          <li><strong>Instala el APK</strong> en tu Android y ábrelo con tus audífonos puestos.</li>
+          <li>Toca <strong>«Activar Acceso WhatsApp»</strong> dentro de la app para autorizar lectura y respuestas reales desde tu cuenta.</li>
+          <li>Activa <strong>«Modo Bolsillo»</strong>, guarda el celular y contrólalo 100% con tu voz, con o sin internet.</li>
+        </ol>
       </div>
     </aside>
-  </main>
+  </div>
 
   <script type="module" src="./src/app.js"></script>
 </body>

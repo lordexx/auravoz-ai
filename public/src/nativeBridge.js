@@ -1,0 +1,86 @@
+/**
+ * AuraVoz AI — Puente Nativo Android (APK) <-> Capa de Aplicación
+ * Cuando la app corre instalada como APK en el celular Android, usa `window.AuraVozAndroid`
+ * para leer notificaciones REALES de WhatsApp, responder desde tu propio WhatsApp (RemoteInput),
+ * detectar audífonos Bluetooth/cable reales, usar voz/escucha Offline nativa de Android
+ * y mantener el servicio vivo con la pantalla apagada en el bolsillo.
+ */
+
+export const APK_RELEASE_DOWNLOAD_URL =
+  'https://github.com/lordexx/auravoz-ai/releases/latest/download/AuraVoz-AI.apk';
+
+export function isNativeAndroidApp() {
+  return typeof window !== 'undefined' && Boolean(window.AuraVozAndroid);
+}
+
+export function getNativeBridge() {
+  if (!isNativeAndroidApp()) return null;
+  return window.AuraVozAndroid;
+}
+
+export function getAndroidPermissionsState() {
+  const bridge = getNativeBridge();
+  if (!bridge) {
+    return {
+      isNative: false,
+      notificationListenerGranted: true,
+      micGranted: true,
+      earphonesHardwareConnected: false,
+      pocketServiceRunning: false
+    };
+  }
+
+  try {
+    const raw = bridge.getSystemStatusJson();
+    return {
+      isNative: true,
+      ...JSON.parse(raw)
+    };
+  } catch {
+    return {
+      isNative: true,
+      notificationListenerGranted: false,
+      micGranted: false,
+      earphonesHardwareConnected: false,
+      pocketServiceRunning: false
+    };
+  }
+}
+
+export function openWhatsAppNotificationPermissionSettings() {
+  const bridge = getNativeBridge();
+  if (bridge?.openNotificationListenerSettings) {
+    bridge.openNotificationListenerSettings();
+    return true;
+  }
+  return false;
+}
+
+export function requestAndroidRuntimePermissions() {
+  const bridge = getNativeBridge();
+  if (bridge?.requestRuntimePermissions) {
+    bridge.requestRuntimePermissions();
+    return true;
+  }
+  return false;
+}
+
+export function toggleAndroidPocketService(enable) {
+  const bridge = getNativeBridge();
+  if (bridge?.setForegroundPocketService) {
+    bridge.setForegroundPocketService(Boolean(enable));
+    return true;
+  }
+  return false;
+}
+
+export function sendNativeWhatsAppReply(contactName, replyText) {
+  const bridge = getNativeBridge();
+  if (!bridge?.replyToWhatsApp) return { sentNative: false };
+  try {
+    const ok = bridge.replyToWhatsApp(String(contactName || ''), String(replyText || ''));
+    return { sentNative: Boolean(ok) };
+  } catch {
+    return { sentNative: false };
+  }
+}
