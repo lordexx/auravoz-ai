@@ -1,0 +1,24 @@
+{
+  "name": "auravoz-ai",
+  "version": "0.1.0-beta.1",
+  "description": "AuraVoz AI — Agente IA de Voz Manos Libres Offline-First para Audífonos y Control de WhatsApp",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/server.mjs",
+    "dev": "node scripts/server.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/agent.test.mjs",
+    "ota:push": "node scripts/ota-push.mjs"
+  },
+  "keywords": [
+    "voice-ai",
+    "offline-first",
+    "whatsapp-assistant",
+    "earphones",
+    "speaker-verification",
+    "pwa",
+    "capacitor"
+  ],
+  "author": "lordexx",
+  "license": "MIT"
+}

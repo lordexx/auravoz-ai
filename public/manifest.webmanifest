@@ -1,0 +1,18 @@
+{
+  "name": "AuraVoz AI — Agente de Voz para Audífonos",
+  "short_name": "AuraVoz AI",
+  "description": "Agente IA personal Offline-First controlado por voz en tus audífonos con biometría vocal y control de WhatsApp.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#070b14",
+  "theme_color": "#10b981",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

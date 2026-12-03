@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.ota-gh-pages-tmp/
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.local
+android/
+ios/

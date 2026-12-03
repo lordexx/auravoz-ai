@@ -1,0 +1,19 @@
+{
+  "appId": "com.lordexx.auravoz",
+  "appName": "AuraVoz AI",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "BackgroundRunner": {
+      "label": "com.lordexx.auravoz.earphone.monitor",
+      "src": "src/app.js",
+      "event": "earphoneNotificationCheck",
+      "repeat": true,
+      "interval": 1,
+      "autoStart": true
+    }
+  }
+}
