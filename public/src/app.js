@@ -20,7 +20,8 @@ import {
   getAndroidPermissionsState,
   openWhatsAppNotificationPermissionSettings,
   toggleAndroidPocketService,
-  sendNativeWhatsAppReply
+  sendNativeWhatsAppReply,
+  syncNativeAutoWhatsAppConfig
 } from './nativeBridge.js';
 
 const memory = new PersonalMemoryStore();
@@ -83,7 +84,12 @@ const el = {
   customWaForm: document.getElementById('customWaForm'),
   customWaSender: document.getElementById('customWaSender'),
   customWaText: document.getElementById('customWaText'),
-  navWaBadge: document.getElementById('navWaBadge')
+  navWaBadge: document.getElementById('navWaBadge'),
+  autoWaCard: document.getElementById('autoWaCard'),
+  autoWaStatusText: document.getElementById('autoWaStatusText'),
+  toggleAutoAnnounceWa: document.getElementById('toggleAutoAnnounceWa'),
+  waAnnounceModeSelect: document.getElementById('waAnnounceModeSelect'),
+  btnTestAutoWaAlert: document.getElementById('btnTestAutoWaAlert')
 };
 
 function switchMobileTab(viewId) {
@@ -395,12 +401,51 @@ function triggerIncomingWhatsApp(payload) {
     suggestion = 'Suele descartar este grupo, señor. Diga «pásalo» o «resúmelo».';
   }
 
+  if (!memory.state.autoAnnounceWhatsApp) {
+    appendFeed('warn', `WhatsApp de ${notif.contact} recibido. Aviso automático desactivado.`, 'Aviso OFF');
+    return;
+  }
+
   if (!audioCtrl.isEarphoneActive()) {
     appendFeed('warn', `WhatsApp de ${notif.contact} recibido en silencio (sin audífonos).`, 'Privacidad');
     return;
   }
 
-  agentSay(`Disculpe señor, tiene un mensaje nuevo de ${notif.contact}. ${suggestion}`, 'Mayordomo');
+  const mode = memory.state.waAnnounceMode || 'ask';
+  if (mode === 'read_direct') {
+    waStore.markCurrentNotificationHandled('read');
+    memory.recordContactInteraction(notif.contact, 'read');
+    renderMemoryPanels();
+    agentSay(`Mensaje de ${notif.contact}: ${notif.combinedText}. ¿Desea responderle?`, 'Lectura Automática');
+  } else if (mode === 'summary_direct') {
+    waStore.markCurrentNotificationHandled('summarized');
+    memory.recordContactInteraction(notif.contact, 'summarize');
+    renderMemoryPanels();
+    agentSay(summarizeSpanishConversation(notif.texts, notif.contact), 'Resumen Automático');
+  } else {
+    agentSay(`Disculpe señor, tiene un mensaje nuevo de ${notif.contact}. ${suggestion}`, 'Mayordomo');
+  }
+}
+
+function applyAutoAnnounceUI() {
+  const on = Boolean(memory.state.autoAnnounceWhatsApp);
+  el.toggleAutoAnnounceWa.checked = on;
+  el.autoWaCard.classList.toggle('off', !on);
+  el.waAnnounceModeSelect.value = memory.state.waAnnounceMode || 'ask';
+  el.waAnnounceModeSelect.disabled = !on;
+  const modeText = {
+    ask: 'te avisará y esperará tu orden',
+    read_direct: 'leerá cada mensaje automáticamente',
+    summary_direct: 'resumirá cada mensaje automáticamente'
+  }[memory.state.waAnnounceMode || 'ask'];
+  el.autoWaStatusText.textContent = on
+    ? `Activado · ${modeText}`
+    : 'Desactivado · No se anunciarán mensajes';
+  syncNativeAutoWhatsAppConfig({
+    enabled: on,
+    mode: memory.state.waAnnounceMode || 'ask',
+    personaId: memory.state.selectedButlerId || audioCtrl.selectedPersonaId
+  });
 }
 
 // Callback global invocado por WhatsAppNotificationService.kt dentro del APK Android real
@@ -723,6 +768,7 @@ function renderButlerPersonaCards() {
     card.addEventListener('click', () => {
       memory.state.selectedButlerId = persona.id;
       memory.save();
+      applyAutoAnnounceUI();
       audioCtrl.speakSamplePreview(persona.id);
       renderButlerPersonaCards();
       appendFeed('agent', persona.sampleText, persona.label);
@@ -771,6 +817,38 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
   });
 });
 
+// Aviso automático de WhatsApp (interruptor principal)
+el.toggleAutoAnnounceWa.addEventListener('change', (e) => {
+  memory.state.autoAnnounceWhatsApp = e.target.checked;
+  memory.save();
+  applyAutoAnnounceUI();
+  appendFeed(
+    'agent',
+    e.target.checked
+      ? 'Aviso automático de WhatsApp activado. Le informaré de cada mensaje nuevo en sus audífonos.'
+      : 'Aviso automático de WhatsApp desactivado.',
+    'Aviso WSP'
+  );
+  if (e.target.checked && isNativeAndroidApp() && !getAndroidPermissionsState().notificationListenerGranted) {
+    openWhatsAppNotificationPermissionSettings();
+  }
+});
+
+el.waAnnounceModeSelect.addEventListener('change', (e) => {
+  memory.state.waAnnounceMode = e.target.value;
+  memory.save();
+  applyAutoAnnounceUI();
+});
+
+el.btnTestAutoWaAlert.addEventListener('click', () => {
+  triggerIncomingWhatsApp({
+    contact: 'Carlos Socio',
+    avatar: 'CS',
+    subtitle: 'Prueba de aviso',
+    messages: ['Hola, ¿puedes confirmarme si llegas a la reunión de las 5 PM? Necesito saberlo hoy.']
+  });
+});
+
 el.btnClearLog.addEventListener('click', () => {
   el.agentFeed.innerHTML = '';
 });
@@ -793,6 +871,7 @@ el.btnClearLog.addEventListener('click', () => {
   cloudBridge._emitStatus();
   waStore._emit();
   renderMemoryPanels();
+  applyAutoAnnounceUI();
   drawWaveform(null);
 
   appendFeed(

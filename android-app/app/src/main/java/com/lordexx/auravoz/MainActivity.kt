@@ -36,6 +36,11 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
+    companion object {
+        @Volatile
+        var isForeground: Boolean = false
+    }
+
     private lateinit var webView: WebView
     private lateinit var neuralTts: NeuralButlerTts
     private var tts: TextToSpeech? = null
@@ -48,6 +53,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val whatsappReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == WhatsAppNotificationService.ACTION_WHATSAPP_INCOMING) {
+                if (!isForeground) return // En segundo plano avisa el servicio nativo
                 val sender = intent.getStringExtra("sender") ?: return
                 val message = intent.getStringExtra("message") ?: return
                 val jsSender = JSONObject.quote(sender)
@@ -131,7 +137,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
         pushEarphoneStateToJs()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        isForeground = false
     }
 
     override fun onInit(status: Int) {
@@ -317,6 +329,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 perms.add(Manifest.permission.POST_NOTIFICATIONS)
             }
             ActivityCompat.requestPermissions(this@MainActivity, perms.toTypedArray(), 201)
+        }
+
+        @JavascriptInterface
+        fun setAutoAnnounceWhatsApp(enabled: Boolean, mode: String, personaId: String) {
+            getSharedPreferences("auravoz_prefs", Context.MODE_PRIVATE).edit()
+                .putBoolean("auto_announce", enabled)
+                .putString("announce_mode", mode)
+                .putString("persona_id", personaId)
+                .apply()
         }
 
         @JavascriptInterface

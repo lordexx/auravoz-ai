@@ -84,3 +84,14 @@ export function sendNativeWhatsAppReply(contactName, replyText) {
     return { sentNative: false };
   }
 }
+
+export function syncNativeAutoWhatsAppConfig({ enabled, mode, personaId }) {
+  const bridge = getNativeBridge();
+  if (!bridge?.setAutoAnnounceWhatsApp) return false;
+  try {
+    bridge.setAutoAnnounceWhatsApp(Boolean(enabled), String(mode || 'ask'), String(personaId || 'jarvis_alvaro'));
+    return true;
+  } catch {
+    return false;
+  }
+}

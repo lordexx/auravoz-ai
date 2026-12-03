@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auravoz-mobile-v4';
+const CACHE_NAME = 'auravoz-mobile-v5';
 const CORE_ASSETS = [
   './',
   './index.html',

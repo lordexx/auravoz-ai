@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 class WhatsAppNotificationService : NotificationListenerService() {
@@ -89,5 +91,61 @@ class WhatsAppNotificationService : NotificationListenerService() {
             putExtra("message", text)
         }
         sendBroadcast(broadcast)
+
+        // App en segundo plano / pantalla apagada: avisar de forma nativa en los audífonos
+        if (!MainActivity.isForeground) {
+            announceInBackground(sender, text)
+        }
+    }
+
+    private fun prefs() = getSharedPreferences("auravoz_prefs", Context.MODE_PRIVATE)
+
+    private fun announceInBackground(sender: String, text: String) {
+        val p = prefs()
+        if (!p.getBoolean("auto_announce", true)) return
+        if (!hasHeadphonesConnected(this).first) return
+
+        val mode = p.getString("announce_mode", "ask") ?: "ask"
+        val persona = p.getString("persona_id", "jarvis_alvaro") ?: "jarvis_alvaro"
+
+        val phrase = when (mode) {
+            "read_direct" -> "Mensaje de $sender: $text"
+            "summary_direct" -> {
+                val short = text.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
+                "En síntesis, señor, $sender indica: $short"
+            }
+            else -> "Disculpe señor, tiene un mensaje nuevo de $sender. Abra la aplicación y diga léelo, para escucharlo."
+        }
+
+        if (neuralTts == null) neuralTts = NeuralButlerTts(applicationContext)
+        neuralTts?.speak(
+            personaId = persona,
+            text = phrase,
+            onDone = {},
+            onFallbackOffline = { speakWithSystemTts(phrase) }
+        )
+    }
+
+    private fun speakWithSystemTts(phrase: String) {
+        if (systemTts == null) {
+            systemTts = TextToSpeech(applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    systemTts?.language = Locale("es", "ES")
+                    systemTts?.setPitch(0.80f)
+                    systemTts?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "auravoz-bg")
+                }
+            }
+        } else {
+            systemTts?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "auravoz-bg")
+        }
+    }
+
+    private var neuralTts: NeuralButlerTts? = null
+    private var systemTts: TextToSpeech? = null
+
+    override fun onDestroy() {
+        super.onDestroy()
+        neuralTts?.stop()
+        systemTts?.shutdown()
     }
 }

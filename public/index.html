@@ -67,6 +67,31 @@
       <div class="mobile-views">
         <!-- PESTAÑA 1: AGENTE EN AUDÍFONOS (HOME) -->
         <section id="viewHome" class="m-view active">
+          <!-- Tarjeta Interruptor Principal: Aviso Automático de Mensajes de WhatsApp -->
+          <div class="auto-wa-card" id="autoWaCard">
+            <div class="auto-wa-top">
+              <div class="auto-wa-title">
+                <span class="auto-wa-ico">🔔</span>
+                <div>
+                  <strong>Aviso Automático de WhatsApp</strong>
+                  <span id="autoWaStatusText" class="auto-wa-sub">Activado · Te avisará al oído al llegar un WSP</span>
+                </div>
+              </div>
+              <label class="switch-pill" aria-label="Activar aviso automático de WhatsApp">
+                <input type="checkbox" id="toggleAutoAnnounceWa" checked />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+            <div id="autoWaOptionsRow" class="auto-wa-options">
+              <select id="waAnnounceModeSelect" class="input-select-sm" title="Cómo avisar los mensajes entrantes">
+                <option value="ask">Avisar y esperar orden («¿Lo leo?»)</option>
+                <option value="read_direct">Leer mensaje automáticamente</option>
+                <option value="summary_direct">Resumir automáticamente</option>
+              </select>
+              <button type="button" id="btnTestAutoWaAlert" class="btn-mini-wa">⚡ Probar Aviso</button>
+            </div>
+          </div>
+
           <div class="orb-hero">
             <p id="agentHeadline" class="hero-state-title">Atento solo a tu voz</p>
             <p id="agentSubstatus" class="hero-state-sub">

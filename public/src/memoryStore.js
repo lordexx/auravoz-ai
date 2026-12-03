@@ -12,6 +12,9 @@ function createDefaultState() {
     voiceProfile: null,
     biometricStrict: true,
     biometricThreshold: 0.82,
+    autoAnnounceWhatsApp: true,
+    waAnnounceMode: 'ask', // 'ask' | 'read_direct' | 'summary_direct'
+    selectedButlerId: 'jarvis_alvaro',
     styleProfile: {
       formality: 0.45,
       totalReplies: 0,
