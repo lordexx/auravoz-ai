@@ -92,6 +92,7 @@
           <!-- Acciones Táctiles Rápidas y Comandos de Voz -->
           <div class="voice-actions-box">
             <div class="quick-chips-scroll">
+              <button type="button" id="btnTestButlerHome" class="chip chip-accent">🎩 Probar Voz Mayordomo</button>
               <button type="button" class="chip" data-cmd="Léelo">🗣️ Léelo</button>
               <button type="button" class="chip chip-warn" data-cmd="Resúmelo">⚡ Resúmelo</button>
               <button type="button" class="chip" data-cmd="Pásalo">⏭️ Pásalo</button>
@@ -179,6 +180,23 @@
               <button type="button" id="btnTestIntruder" class="btn btn-danger">🚫 Probar Voz de Otra Persona (Intruso)</button>
               <button type="button" id="btnResetBio" class="btn btn-ghost">Reiniciar Huella Vocal</button>
             </div>
+          </div>
+
+          <div class="m-card mt-12">
+            <div class="row-between">
+              <h3>🎩 Voz Varonil de Mayordomo</h3>
+              <button type="button" id="btnPreviewButler" class="btn btn-primary btn-sm">▶ Escuchar</button>
+            </div>
+            <label class="field-block mt-8">
+              <span class="small muted">Timbre Masculino del Sistema:</span>
+              <select id="butlerVoiceSelect" class="input-select full-w">
+                <option value="">Automático (Mejor Voz Varonil Español)</option>
+              </select>
+            </label>
+            <label class="field-block mt-8">
+              <span class="small muted">Profundidad Barítona (<span id="pitchValueLabel">0.80</span>):</span>
+              <input type="range" id="butlerPitchRange" min="0.65" max="1.0" step="0.03" value="0.80" class="full-w" />
+            </label>
           </div>
 
           <div class="m-card mt-12">

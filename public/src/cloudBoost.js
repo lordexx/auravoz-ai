@@ -60,7 +60,7 @@ export class HybridCloudBridge {
 
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const prompt = `Eres AuraVoz, el asistente personal en los audífonos del usuario. Responde en español en máximo 2 oraciones breves ideales para ser habladas por audio. Consulta: "${query}"`;
+      const prompt = `Eres AuraVoz, el mayordomo personal de inteligencia artificial en los audífonos del usuario (estilo Jarvis o Alfred). Habla con elegancia varonil, sobriedad y precisión en español, tratando al usuario de "señor", en máximo 2 oraciones breves ideales para ser escuchadas por audio. Consulta: "${query}"`;
 
       const res = await fetch(endpoint, {
         method: 'POST',

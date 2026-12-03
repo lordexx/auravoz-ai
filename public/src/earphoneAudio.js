@@ -1,8 +1,8 @@
 /**
- * AuraVoz AI — Controlador Híbrido de Audífonos, Escucha Continua con Barge-In y Voz TTS
- * - En APK Android Nativo: Usa AudioManager real (Bluetooth/Cable), TextToSpeech offline nativo
- *   y SpeechRecognizer nativo con preferencia Offline.
- * - En Web/PWA Móvil: Usa MediaDevices API + Web Audio DSP + Web Speech API.
+ * AuraVoz AI — Controlador Híbrido de Audífonos, Escucha Continua con Barge-In y Voz de Mayordomo
+ * - Prioriza voces masculinas en español (Álvaro, Jorge, Pablo, Alonso, Raúl, etc.)
+ *   y ajusta el registro barítono grave (pitch 0.78–0.86, cadencia sobria de mayordomo).
+ * - En APK Android Nativo: Selecciona voz masculina offline de Android TTS + registro grave.
  */
 
 import { extractVoiceFeatureVector, averageVoiceVectors } from './voiceBiometrics.js';
@@ -30,6 +30,12 @@ const HEADPHONE_KEYWORDS = [
   'galaxy'
 ];
 
+const MALE_VOICE_HINTS =
+  /\b(alvaro|álvaro|jorge|pablo|raul|raúl|alonso|tomas|tomás|emilio|dario|darío|lorenzo|gonzalo|sebastian|sebastián|carlos|diego|juan|andres|andrés|mateo|federico|male|hombre|masculin|standard-b|standard-c|wavenet-b|wavenet-c|neural2-b|eed|eef|esd|esf)\b/i;
+
+const FEMALE_VOICE_HINTS =
+  /\b(sabina|elena|helena|paulina|dalia|elvira|paloma|laura|monica|mónica|lucia|lucía|mia|mía|camila|sofia|sofía|francisca|female|mujer|femenin|zira|hazel)\b/i;
+
 export class EarphoneAudioController {
   constructor({ onTranscript, onEarphoneChange, onAgentSpeakState, onMicStateChange, onAudioLevel }) {
     this.onTranscript = onTranscript;
@@ -38,12 +44,16 @@ export class EarphoneAudioController {
     this.onMicStateChange = onMicStateChange;
     this.onAudioLevel = onAudioLevel;
 
-    // En APK nativo usa detección real 'auto' por defecto; en Web usa 'force_on' para poder probar de inmediato
     this.earphoneMode = isNativeAndroidApp() ? 'auto' : 'force_on';
     this.hardwareEarphoneDetected = false;
     this.detectedDeviceName = isNativeAndroidApp()
       ? 'Buscando audífonos Bluetooth / Cable...'
       : 'Audífonos Activos (Modo Prueba)';
+
+    // Parámetros acústicos del Mayordomo (Barítono sobrio y elegante)
+    this.butlerPitch = 0.80;
+    this.butlerRate = 0.96;
+    this.selectedVoiceURI = '';
 
     this.isListening = false;
     this.isSpeaking = false;
@@ -60,6 +70,64 @@ export class EarphoneAudioController {
 
     this._bindNativeAndroidCallbacks();
     this._initDeviceMonitoring();
+  }
+
+  setButlerVoiceDepth(pitchValue) {
+    const p = Number(pitchValue);
+    if (!Number.isNaN(p)) {
+      this.butlerPitch = Math.max(0.6, Math.min(1.1, p));
+      const bridge = getNativeBridge();
+      bridge?.setVoicePitch?.(this.butlerPitch);
+    }
+  }
+
+  setPreferredVoiceURI(uri) {
+    this.selectedVoiceURI = uri || '';
+  }
+
+  getAvailableSpanishVoices() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+    const voices = window.speechSynthesis.getVoices() || [];
+    const esVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith('es'));
+
+    // Ordenar poniendo las voces masculinas primero
+    return esVoices.sort((a, b) => {
+      const score = (v) => {
+        let s = 0;
+        if (MALE_VOICE_HINTS.test(v.name)) s += 10;
+        if (/natural|neural|online/i.test(v.name)) s += 4;
+        if (FEMALE_VOICE_HINTS.test(v.name)) s -= 8;
+        return s;
+      };
+      return score(b) - score(a);
+    });
+  }
+
+  pickBestButlerVoice() {
+    const esVoices = this.getAvailableSpanishVoices();
+    if (!esVoices.length) return { voice: null, isNativeMale: false };
+
+    if (this.selectedVoiceURI) {
+      const custom = esVoices.find((v) => v.voiceURI === this.selectedVoiceURI || v.name === this.selectedVoiceURI);
+      if (custom) {
+        return { voice: custom, isNativeMale: MALE_VOICE_HINTS.test(custom.name) };
+      }
+    }
+
+    // 1. Buscar voz explícitamente masculina (ej. Microsoft Alvaro, Pablo, Jorge, Alonso)
+    const explicitMale = esVoices.find((v) => MALE_VOICE_HINTS.test(v.name) && !FEMALE_VOICE_HINTS.test(v.name));
+    if (explicitMale) {
+      return { voice: explicitMale, isNativeMale: true };
+    }
+
+    // 2. Buscar cualquier voz en español que NO tenga nombre femenino conocido
+    const neutralVoice = esVoices.find((v) => !FEMALE_VOICE_HINTS.test(v.name));
+    if (neutralVoice) {
+      return { voice: neutralVoice, isNativeMale: false };
+    }
+
+    // 3. Último recurso: primera voz en español aplicando transposición barítona más profunda
+    return { voice: esVoices[0], isNativeMale: false };
   }
 
   _bindNativeAndroidCallbacks() {
@@ -445,17 +513,18 @@ export class EarphoneAudioController {
     window.speechSynthesis.cancel();
 
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'es-ES';
-    utterance.rate = 1.06;
-    utterance.pitch = 1.0;
+    const { voice, isNativeMale } = this.pickBestButlerVoice();
 
-    const voices = window.speechSynthesis.getVoices();
-    const preferredVoice =
-      voices.find((v) => v.lang.startsWith('es') && /natural|neural|sabina|elena|paulina|google|dalia/i.test(v.name)) ||
-      voices.find((v) => v.lang.startsWith('es'));
-    if (preferredVoice) {
-      utterance.voice = preferredVoice;
+    if (voice) {
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+    } else {
+      utterance.lang = 'es-ES';
     }
+
+    // Si la voz ya es masculina nativa usamos barítono natural (0.85); si el sistema solo tiene voz base, bajamos más (0.72)
+    utterance.pitch = isNativeMale ? this.butlerPitch : Math.max(0.65, this.butlerPitch - 0.10);
+    utterance.rate = this.butlerRate;
 
     utterance.onstart = () => {
       this.isSpeaking = true;
@@ -472,7 +541,7 @@ export class EarphoneAudioController {
     utterance.onerror = finish;
 
     window.speechSynthesis.speak(utterance);
-    return { spoken: true };
+    return { spoken: true, voiceName: voice?.name || 'Barítono Español' };
   }
 
   stopSpeaking() {

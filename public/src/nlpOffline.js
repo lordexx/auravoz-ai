@@ -202,7 +202,7 @@ export function summarizeSpanishConversation(messagesInput, senderName = 'el con
     .map((item) => item.clause.replace(/[.]+$/, ''));
 
   const coreSummary = top.join('; además, ');
-  return `En resumen, ${senderName} menciona: ${coreSummary}.`;
+  return `En síntesis, señor, ${senderName} indica: ${coreSummary}.`;
 }
 
 function stripGreetingPrefix(sentence) {
@@ -256,7 +256,7 @@ export function answerOfflineGeneralQuery(query = '', state = {}) {
   const dateStr = now.toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' });
 
   if (/\b(hora|que dia|fecha)\b/.test(norm)) {
-    return `Son las ${timeStr} del ${dateStr}. Operando en tus audífonos sin depender de internet.`;
+    return `Son las ${timeStr} del ${dateStr}, señor. A su entera disposición desde sus audífonos.`;
   }
 
   const calcMatch = norm.match(/(\d+(?:[.,]\d+)?)\s*(mas|\+|menos|-|por|x|\*|entre|\/)\s*(\d+(?:[.,]\d+)?)/);

@@ -63,6 +63,11 @@ const el = {
   btnEnrollVoice: document.getElementById('btnEnrollVoice'),
   btnTestIntruder: document.getElementById('btnTestIntruder'),
   btnResetBio: document.getElementById('btnResetBio'),
+  btnTestButlerHome: document.getElementById('btnTestButlerHome'),
+  btnPreviewButler: document.getElementById('btnPreviewButler'),
+  butlerVoiceSelect: document.getElementById('butlerVoiceSelect'),
+  butlerPitchRange: document.getElementById('butlerPitchRange'),
+  pitchValueLabel: document.getElementById('pitchValueLabel'),
   btnCloudConfig: document.getElementById('btnCloudConfig'),
   cloudConfigPanel: document.getElementById('cloudConfigPanel'),
   inputGeminiKey: document.getElementById('inputGeminiKey'),
@@ -253,7 +258,7 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
     case 'READ_MESSAGE': {
       const msgPacket = pendingNotif || lastActiveMessageContext;
       if (!msgPacket) {
-        agentSay('No tienes mensajes nuevos pendientes en WhatsApp.');
+        agentSay('Disculpe señor, por el momento no tiene mensajes nuevos pendientes en WhatsApp.');
         return;
       }
       lastActiveMessageContext = msgPacket;
@@ -261,7 +266,7 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       memory.recordContactInteraction(msgPacket.contact, 'read');
       renderMemoryPanels();
 
-      agentSay(`Mensaje de ${msgPacket.contact}: ${msgPacket.combinedText}. ¿Respondo o lo paso?`, 'WhatsApp');
+      agentSay(`Con gusto, señor. Mensaje de ${msgPacket.contact}: ${msgPacket.combinedText}. ¿Desea responderle o lo pasamos?`, 'WhatsApp');
       break;
     }
 
@@ -293,9 +298,9 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       const next = waStore.getCurrentPendingNotification();
       if (next) {
         lastActiveMessageContext = next;
-        agentSay(`Saltado. Siguiente mensaje de ${next.contact}. ¿Lo leo o lo resumo?`, 'WhatsApp');
+        agentSay(`Entendido, señor. Siguiente mensaje pendiente de ${next.contact}. ¿Desea escucharlo o resumirlo?`, 'WhatsApp');
       } else {
-        agentSay('Mensaje pasado. Sigo atento en tus audífonos.', 'Control');
+        agentSay('Muy bien, señor. Mensaje descartado. Quedo a sus órdenes en los audífonos.', 'Mayordomo');
       }
       break;
     }
@@ -306,7 +311,7 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       const formattedReply = composeSmartReply(parsed.replyText, memory.state.styleProfile, contactMeta);
 
       if (!formattedReply) {
-        agentSay(`¿Qué quieres responderle a ${contact}?`);
+        agentSay(`Disculpe señor, ¿qué mensaje exacto desea que envíe a ${contact}?`);
         return;
       }
 
@@ -317,7 +322,7 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       renderMemoryPanels();
 
       agentSay(
-        `Enviado desde tu WhatsApp a ${sent.contact}: "${formattedReply}"`,
+        `Enseguida, señor. He enviado su respuesta por WhatsApp a ${sent.contact}: "${formattedReply}"`,
         nativeRes.sentNative ? 'WhatsApp Real ✓✓' : 'WhatsApp ✓✓'
       );
       break;
@@ -326,21 +331,21 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
     case 'TEACH_RULE': {
       memory.addLearnedRule(parsed.ruleText, 'voz');
       renderMemoryPanels();
-      agentSay(`Aprendido en memoria local: "${parsed.ruleText}".`, 'Memoria');
+      agentSay(`Tomado en cuenta, señor. He memorizado su instrucción: "${parsed.ruleText}".`, 'Memoria');
       break;
     }
 
     case 'SAVE_NOTE': {
       memory.addNote(parsed.noteText);
       renderMemoryPanels();
-      agentSay(`Nota guardada offline: "${parsed.noteText}".`, 'Notas');
+      agentSay(`Anotado en su registro privado, señor: "${parsed.noteText}".`, 'Notas');
       break;
     }
 
     case 'ADD_TASK': {
       memory.addTask(parsed.taskText);
       renderMemoryPanels();
-      agentSay(`Tarea agregada: "${parsed.taskText}".`, 'Agenda');
+      agentSay(`Agendado en sus pendientes, señor: "${parsed.taskText}".`, 'Agenda');
       break;
     }
 
@@ -385,11 +390,11 @@ function triggerIncomingWhatsApp(payload) {
   lastActiveMessageContext = notif;
 
   const learnedContact = memory.state.contacts[notif.contact];
-  let suggestion = '¿Lo leo, lo resumo o lo paso?';
+  let suggestion = '¿Desea que proceda a leerlo, que lo resuma o lo pasamos?';
   if (learnedContact?.priority === 'resumir_sugerido') {
-    suggestion = 'Sueles resumirlo; dime «resúmelo» o «léelo».';
+    suggestion = 'Como es habitual en este chat, señor, ¿prefiere que se lo resuma directamente?';
   } else if (learnedContact?.priority === 'baja_pasa_frecuente') {
-    suggestion = 'Sueles pasarlo; dime «pásalo» o «resúmelo».';
+    suggestion = 'Suele descartar este grupo, señor. Diga «pásalo» o «resúmelo».';
   }
 
   if (!audioCtrl.isEarphoneActive()) {
@@ -397,7 +402,7 @@ function triggerIncomingWhatsApp(payload) {
     return;
   }
 
-  agentSay(`Tienes un mensaje de ${notif.contact}. ${suggestion}`, 'WhatsApp');
+  agentSay(`Disculpe señor, tiene un mensaje nuevo de ${notif.contact}. ${suggestion}`, 'Mayordomo');
 }
 
 // Callback global invocado por WhatsAppNotificationService.kt dentro del APK Android real
@@ -693,6 +698,48 @@ el.btnResetBio.addEventListener('click', () => {
   renderMemoryPanels();
 });
 
+// Controles de Voz Varonil de Mayordomo
+function populateButlerVoices() {
+  if (!el.butlerVoiceSelect) return;
+  const voices = audioCtrl.getAvailableSpanishVoices();
+  const prev = el.butlerVoiceSelect.value;
+  el.butlerVoiceSelect.innerHTML = '<option value="">Automático (Mejor Voz Varonil Español)</option>';
+  for (const v of voices) {
+    const opt = document.createElement('option');
+    opt.value = v.voiceURI;
+    opt.textContent = `${v.name} (${v.lang})`;
+    el.butlerVoiceSelect.appendChild(opt);
+  }
+  if (prev) el.butlerVoiceSelect.value = prev;
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  window.speechSynthesis.onvoiceschanged = populateButlerVoices;
+}
+
+function playButlerGreeting() {
+  const { voice } = audioCtrl.pickBestButlerVoice();
+  const vLabel = voice ? `Timbre: ${voice.name.split(' ').slice(0, 3).join(' ')}` : 'Voz Barítono';
+  agentSay(
+    'A sus órdenes, señor. Mi voz de mayordomo está calibrada en sus audífonos para asistirle en sus mensajes de WhatsApp y tareas del día.',
+    vLabel
+  );
+}
+
+el.btnTestButlerHome?.addEventListener('click', playButlerGreeting);
+el.btnPreviewButler?.addEventListener('click', playButlerGreeting);
+
+el.butlerVoiceSelect?.addEventListener('change', (e) => {
+  audioCtrl.setPreferredVoiceURI(e.target.value);
+  playButlerGreeting();
+});
+
+el.butlerPitchRange?.addEventListener('input', (e) => {
+  const val = Number(e.target.value).toFixed(2);
+  if (el.pitchValueLabel) el.pitchValueLabel.textContent = val;
+  audioCtrl.setButlerVoiceDepth(val);
+});
+
 // Permisos nativos en APK Android
 el.btnGrantNotifAccess?.addEventListener('click', () => {
   openWhatsAppNotificationPermissionSettings();
@@ -733,6 +780,7 @@ el.btnClearLog.addEventListener('click', () => {
 (async function bootstrap() {
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.getVoices();
+    setTimeout(populateButlerVoices, 250);
   }
 
   if (isNativeAndroidApp()) {
