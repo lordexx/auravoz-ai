@@ -44,6 +44,8 @@ const el = {
   otaVersionLabel: document.getElementById('otaVersionLabel'),
   otaBanner: document.getElementById('otaBanner'),
   btnApplyOta: document.getElementById('btnApplyOta'),
+  pwaInstallBanner: document.getElementById('pwaInstallBanner'),
+  btnInstallPwa: document.getElementById('btnInstallPwa'),
   agentHeadline: document.getElementById('agentHeadline'),
   agentSubstatus: document.getElementById('agentSubstatus'),
   earphoneModeSelect: document.getElementById('earphoneModeSelect'),
@@ -852,6 +854,45 @@ el.btnTestAutoWaAlert.addEventListener('click', () => {
 el.btnClearLog.addEventListener('click', () => {
   el.agentFeed.innerHTML = '';
 });
+
+// Instalación directa PWA en 1 toque (cero bloqueos de Google Play Protect)
+let deferredInstallPrompt = null;
+const isStandalone =
+  typeof window !== 'undefined' &&
+  (window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true);
+
+if (typeof window !== 'undefined' && !isNativeAndroidApp() && !isStandalone) {
+  el.pwaInstallBanner?.classList.remove('hidden');
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    el.pwaInstallBanner?.classList.remove('hidden');
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    el.pwaInstallBanner?.classList.add('hidden');
+    appendFeed('agent', '¡AuraVoz AI instalada en tu celular sin bloqueos!', 'App Lista');
+  });
+
+  el.btnInstallPwa?.addEventListener('click', async () => {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+    } else {
+      const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      appendFeed(
+        'agent',
+        isIOS
+          ? 'En Safari toca el botón Compartir (cuadro con flecha) y luego «Agregar a pantalla de inicio».'
+          : 'En Chrome del celular toca el menú ⋮ (arriba a la derecha) y luego «Instalar aplicación» o «Agregar a pantalla de inicio».',
+        'Instalar App'
+      );
+    }
+  });
+}
 
 // Bootstrap Móvil
 (async function bootstrap() {

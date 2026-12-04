@@ -51,6 +51,15 @@
         <button id="btnApplyOta" class="btn-xs">Actualizar</button>
       </div>
 
+      <!-- Banner Instalación Directa 1-Toque (Sin Play Protect) -->
+      <div id="pwaInstallBanner" class="pwa-install-strip hidden">
+        <div>
+          <strong>📲 Instala AuraVoz en tu celular</strong>
+          <span>Sin bloqueos de Google Play · Funciona offline</span>
+        </div>
+        <button type="button" id="btnInstallPwa" class="btn-xs">Instalar App</button>
+      </div>
+
       <!-- Tarjeta de Permisos Reales Android (Se activa automáticamente dentro del APK en el celular) -->
       <div id="nativeSetupCard" class="native-setup-card hidden">
         <div>
@@ -309,14 +318,14 @@
         <span class="eyebrow">LISTO PARA TU CELULAR</span>
         <h2>📲 Pásalo a tu Teléfono Ahora</h2>
         <p class="muted small">
-          Escanea el código QR con la cámara de tu celular para descargar e instalar el <strong>APK Nativo de Android</strong> con control real de WhatsApp y audífonos en segundo plano:
+          Escanea el código QR con la cámara de tu celular para abrir e instalar <strong>AuraVoz AI al instante sin bloqueos de Google Play</strong>:
         </p>
 
         <div class="qr-frame">
           <img
             id="qrCodeImg"
-            src="https://api.qrserver.com/v1/create-qr-code/?size=210x210&margin=8&data=https%3A%2F%2Fgithub.com%2Flordexx%2Fauravoz-ai%2Freleases%2Flatest%2Fdownload%2FAuraVoz-AI.apk"
-            alt="Código QR para descargar AuraVoz-AI.apk en tu celular"
+            src="https://api.qrserver.com/v1/create-qr-code/?size=210x210&margin=8&data=https%3A%2F%2Flordexx.github.io%2Fauravoz-ai%2F"
+            alt="Código QR para abrir e instalar AuraVoz AI en tu celular sin bloqueos"
             width="196"
             height="196"
           />
@@ -324,26 +333,25 @@
 
         <div class="stack-btns">
           <a
-            href="./download/AuraVoz-AI.apk"
-            download="AuraVoz-AI.apk"
-            class="btn btn-primary text-center"
-          >
-            ⬇️ Descargar APK Firmado (Release)
-          </a>
-          <a
             href="https://lordexx.github.io/auravoz-ai/"
             target="_blank"
             rel="noopener"
+            class="btn btn-primary text-center"
+          >
+            📲 Instalar Web App en Celular (Sin Bloqueos)
+          </a>
+          <a
+            href="./download/AuraVoz-AI.apk"
+            download="AuraVoz-AI.apk"
             class="btn btn-ghost text-center"
           >
-            🌐 Abrir Web App PWA (Sin Bloqueos)
+            ⚙️ Descargar APK Desarrollador (USB / Play Console)
           </a>
         </div>
 
         <ol class="install-steps">
-          <li><strong>APK firmado con certificado Release:</strong> Si Play Protect muestra aviso por ser app nueva fuera de Google Play, toca <em>«Más detalles» → «Instalar de todas formas»</em>.</li>
-          <li>Si Android bloquea el interruptor de notificaciones, ve a <em>Ajustes → Apps → AuraVoz AI → ⋮ (arriba) → Permitir ajustes restringidos</em>.</li>
-          <li><strong>Sin alertas:</strong> También puedes abrir la <strong>Web App PWA</strong> en Chrome y pulsar <em>«Instalar app»</em>.</li>
+          <li><strong>Sin complicaciones:</strong> Escanea el QR en Chrome del celular y toca <em>«Instalar App»</em> (cero alertas de Play Protect).</li>
+          <li><strong>Para WhatsApp real en segundo plano:</strong> Android exige instalar el APK por cable USB (<code>adb install</code>) o subir el archivo <code>.aab</code> a Google Play Console.</li>
         </ol>
       </div>
     </aside>
