@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Política de Privacidad y Seguridad — AuraVoz AI</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #060b14;
+      color: #e2e8f0;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 28px 20px 52px;
+      line-height: 1.65;
+    }
+    h1, h2 { color: #34d399; }
+    h1 { font-size: 1.55rem; margin-bottom: 6px; }
+    h2 { font-size: 1.12rem; margin-top: 24px; }
+    .card {
+      background: #0f172a;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin: 16px 0;
+    }
+    a { color: #38bdf8; }
+    code { background: #1e293b; padding: 2px 6px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <h1>Política de Privacidad y Seguridad — AuraVoz AI</h1>
+  <p><strong>Última actualización:</strong> 3 de diciembre de 2026 · <strong>Desarrollador:</strong> lordexx (AuraVoz AI)</p>
+
+  <div class="card">
+    <strong>Resumen de Seguridad:</strong> AuraVoz AI opera con arquitectura <strong>Offline-First</strong>. Tu huella de voz, tus notas y las notificaciones procesadas permanecen exclusivamente en tu propio dispositivo y nunca se venden ni se envían a terceros con fines publicitarios.
+  </div>
+
+  <h2>1. Datos a los que accede la aplicación y para qué se usan</h2>
+  <ul>
+    <li><strong>Micrófono y Audio (<code>RECORD_AUDIO</code>):</strong> Se utiliza únicamente cuando activas la escucha para reconocer tus comandos de voz y verificar tu timbre vocal biométrico localmente en el dispositivo. No grabamos ni almacenamos audios en servidores externos.</li>
+    <li><strong>Acceso a Notificaciones (<code>NotificationListenerService</code>):</strong> Opcional y activado explícitamente por ti. Se usa únicamente para detectar mensajes entrantes de WhatsApp cuando llevas audífonos puestos, anunciarlos por voz, resumirlos en local y responder mediante la acción oficial de respuesta directa de Android (<code>RemoteInput</code>) cuando tú lo ordenas.</li>
+    <li><strong>Audio Bluetooth / Audífonos (<code>BLUETOOTH_CONNECT</code>):</strong> Se consulta el estado de salida de audio para garantizar que el asistente hable solo cuando llevas audífonos puestos.</li>
+  </ul>
+
+  <h2>2. Procesamiento Local y Uso Opcional de Internet</h2>
+  <p>Todas las funciones esenciales (comprensión de comandos, resumen en español, biometría vocal, notas y respuestas) se ejecutan localmente en tu teléfono sin conexión a internet. Únicamente si tú ingresas manualmente tu propia clave API opcional en el panel de Boost IA Online, las consultas abiertas se enviarán cifradas vía HTTPS.</p>
+
+  <h2>3. Copias de Seguridad y Retención</h2>
+  <p>La configuración de la aplicación Android tiene deshabilitada la copia de seguridad automática en la nube (<code>allowBackup="false"</code>) y la extracción de datos entre dispositivos. Puedes borrar tu huella vocal y memoria local en cualquier momento desde la pestaña <strong>Mi Voz → Reiniciar Huella Vocal</strong> o desinstalando la aplicación.</p>
+
+  <h2>4. Contacto</h2>
+  <p>Repositorio del proyecto y soporte técnico: <a href="https://github.com/lordexx/auravoz-ai">https://github.com/lordexx/auravoz-ai</a></p>
+  <p><a href="./index.html">← Volver a AuraVoz AI</a></p>
+</body>
+</html>
