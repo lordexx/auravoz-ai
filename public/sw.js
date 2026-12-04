@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auravoz-mobile-v8';
+const CACHE_NAME = 'auravoz-mobile-v9';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,8 @@ const CORE_ASSETS = [
   './manifest.webmanifest',
   './version.json',
   './icons/icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
   './audio/butler/jarvis_alvaro.mp3',
   './audio/butler/alfred_jorge.mp3',
   './audio/butler/alonso_exec.mp3',
