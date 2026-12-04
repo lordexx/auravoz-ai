@@ -1,7 +1,8 @@
-const CACHE_NAME = 'auravoz-mobile-v7';
+const CACHE_NAME = 'auravoz-mobile-v8';
 const CORE_ASSETS = [
   './',
   './index.html',
+  './privacy.html',
   './styles.css',
   './manifest.webmanifest',
   './version.json',

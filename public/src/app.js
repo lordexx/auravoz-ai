@@ -36,6 +36,9 @@ const el = {
   nativeSetupCard: document.getElementById('nativeSetupCard'),
   btnGrantNotifAccess: document.getElementById('btnGrantNotifAccess'),
   btnTogglePocketBg: document.getElementById('btnTogglePocketBg'),
+  disclosureModal: document.getElementById('disclosureModal'),
+  btnAcceptDisclosure: document.getElementById('btnAcceptDisclosure'),
+  btnCancelDisclosure: document.getElementById('btnCancelDisclosure'),
   desktopInstallCard: document.getElementById('desktopInstallCard'),
   earphonePill: document.getElementById('earphonePill'),
   earphonePillText: document.getElementById('earphonePillText'),
@@ -787,9 +790,28 @@ function playButlerGreeting() {
 
 el.btnTestButlerHome?.addEventListener('click', playButlerGreeting);
 
-// Permisos nativos en APK Android
-el.btnGrantNotifAccess?.addEventListener('click', () => {
+// Permisos nativos en APK Android con Declaración Destacada previa (Google Play User Data Policy)
+function requestWhatsAppAccessWithDisclosure() {
+  if (memory.state.disclosureAccepted) {
+    openWhatsAppNotificationPermissionSettings();
+    return;
+  }
+  el.disclosureModal?.classList.remove('hidden');
+}
+
+el.btnAcceptDisclosure?.addEventListener('click', () => {
+  memory.state.disclosureAccepted = true;
+  memory.save();
+  el.disclosureModal?.classList.add('hidden');
   openWhatsAppNotificationPermissionSettings();
+});
+
+el.btnCancelDisclosure?.addEventListener('click', () => {
+  el.disclosureModal?.classList.add('hidden');
+});
+
+el.btnGrantNotifAccess?.addEventListener('click', () => {
+  requestWhatsAppAccessWithDisclosure();
 });
 
 el.btnTogglePocketBg?.addEventListener('click', () => {
@@ -832,7 +854,7 @@ el.toggleAutoAnnounceWa.addEventListener('change', (e) => {
     'Aviso WSP'
   );
   if (e.target.checked && isNativeAndroidApp() && !getAndroidPermissionsState().notificationListenerGranted) {
-    openWhatsAppNotificationPermissionSettings();
+    requestWhatsAppAccessWithDisclosure();
   }
 });
 

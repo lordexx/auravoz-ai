@@ -100,6 +100,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
+            allowContentAccess = false
+            safeBrowsingEnabled = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
         }
 

@@ -13,6 +13,26 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- Modal Declaración Destacada y Consentimiento Explícito (Requisito Seguridad Google Play) -->
+  <div id="disclosureModal" class="disclosure-modal hidden" role="dialog" aria-modal="true" aria-labelledby="disclosureTitle">
+    <div class="disclosure-card">
+      <h3 id="disclosureTitle">🛡️ Uso de Datos y Privacidad de WhatsApp</h3>
+      <p>
+        Para anunciarte tus mensajes de WhatsApp en tus audífonos y responder cuando tú lo ordenes, <strong>AuraVoz AI</strong> necesita acceso local al servicio de notificaciones de Android.
+      </p>
+      <ul>
+        <li>Tus mensajes y huella de voz se procesan <strong>100% en tu dispositivo</strong>.</li>
+        <li>No enviamos ni vendemos tus conversaciones a servidores externos.</li>
+        <li>Solo actúa cuando llevas audífonos puestos.</li>
+      </ul>
+      <a href="./privacy.html" target="_blank" rel="noopener" class="disclosure-link">Leer Política de Privacidad completa →</a>
+      <div class="disclosure-actions">
+        <button type="button" id="btnCancelDisclosure" class="btn btn-ghost btn-sm">Ahora no</button>
+        <button type="button" id="btnAcceptDisclosure" class="btn btn-primary btn-sm">Aceptar y Continuar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modo Bolsillo OLED (Pantalla negra antitoques cuando llevas el celular guardado con audífonos) -->
   <div id="pocketOverlay" class="pocket-overlay hidden">
     <div class="pocket-content">
@@ -285,6 +305,9 @@
             <div class="stack-btns mt-8">
               <a href="https://github.com/lordexx/auravoz-ai/releases/latest/download/AuraVoz-AI.apk" class="btn btn-primary text-center">
                 📥 Descargar / Actualizar APK Android
+              </a>
+              <a href="./privacy.html" target="_blank" rel="noopener" class="btn btn-ghost text-center">
+                🛡️ Política de Privacidad y Seguridad
               </a>
             </div>
           </div>
