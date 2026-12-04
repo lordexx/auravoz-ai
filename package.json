@@ -1,6 +1,6 @@
 {
   "name": "auravoz-ai",
-  "version": "0.3.1-autoaviso",
+  "version": "0.3.2-signed",
   "description": "AuraVoz AI — App Móvil Android & PWA Offline-First para Audífonos y Control de WhatsApp",
   "type": "module",
   "scripts": {

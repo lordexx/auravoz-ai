@@ -3,6 +3,8 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def releaseKeystoreFile = file("C:/Users/PC/.auravoz-android-toolchain/auravoz-release.jks")
+
 android {
     namespace 'com.lordexx.auravoz'
     compileSdk 34
@@ -11,15 +13,31 @@ android {
         applicationId "com.lordexx.auravoz"
         minSdk 26
         targetSdk 34
-        versionCode 5
-        versionName "0.3.1-autoaviso"
+        versionCode 6
+        versionName "0.3.2-signed"
+    }
+
+    signingConfigs {
+        release {
+            if (releaseKeystoreFile.exists()) {
+                storeFile releaseKeystoreFile
+                storePassword System.getenv("AURAVOZ_STORE_PASS") ?: "AuraVoz2026!Release"
+                keyAlias "auravoz"
+                keyPassword System.getenv("AURAVOZ_KEY_PASS") ?: "AuraVoz2026!Release"
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
     }
 
     buildTypes {
         release {
-            minifyEnabled false
-            // Firmado con debug/keystore embebido de beta para permitir instalación directa inmediata en celulares Android
-            signingConfig signingConfigs.debug
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
         }
         debug {
             applicationIdSuffix ""
