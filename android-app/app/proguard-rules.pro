@@ -6,6 +6,7 @@
 -keep class com.lordexx.auravoz.MainActivity { *; }
 -keep class com.lordexx.auravoz.MainActivity$AuraVozJsBridge { *; }
 -keep class com.lordexx.auravoz.WhatsAppNotificationService { *; }
+-keep class com.lordexx.auravoz.WhatsAppNotificationService$CapturedMessage { *; }
 -keep class com.lordexx.auravoz.EarphoneForegroundService { *; }
 -keep class com.lordexx.auravoz.NeuralButlerTts { *; }
 

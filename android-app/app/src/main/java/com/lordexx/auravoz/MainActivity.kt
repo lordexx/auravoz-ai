@@ -53,14 +53,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val whatsappReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == WhatsAppNotificationService.ACTION_WHATSAPP_INCOMING) {
-                if (!isForeground) return // En segundo plano avisa el servicio nativo
+                if (!isForeground) return // Queda en cola y en notificaciones activas hasta volver al frente
                 val sender = intent.getStringExtra("sender") ?: return
                 val message = intent.getStringExtra("message") ?: return
+                val sourceApp = intent.getStringExtra("sourceApp") ?: "WhatsApp"
+                WhatsAppNotificationService.drainQueuedMessages()
                 val jsSender = JSONObject.quote(sender)
                 val jsMsg = JSONObject.quote(message)
+                val jsSource = JSONObject.quote(sourceApp)
                 runOnUiThread {
                     webView.evaluateJavascript(
-                        "window.onNativeWhatsAppMessage && window.onNativeWhatsAppMessage($jsSender, $jsMsg);",
+                        "window.onNativeWhatsAppMessage && window.onNativeWhatsAppMessage($jsSender, $jsMsg, $jsSource, false);",
                         null
                     )
                 }
@@ -164,11 +167,52 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onResume()
         isForeground = true
         pushEarphoneStateToJs()
+        flushPendingAndActiveWhatsAppToJs(silentSync = true)
     }
 
     override fun onPause() {
         super.onPause()
         isForeground = false
+    }
+
+    private fun flushPendingAndActiveWhatsAppToJs(silentSync: Boolean) {
+        if (!::webView.isInitialized) return
+        val enabled = isNotificationListenerEnabled()
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.onAuraVozPermissionSync && window.onAuraVozPermissionSync($enabled);",
+                null
+            )
+        }
+        if (!enabled) return
+
+        val queued = WhatsAppNotificationService.drainQueuedMessages()
+        if (queued.isNotEmpty()) {
+            for (msg in queued) {
+                val jsSender = JSONObject.quote(msg.sender)
+                val jsMsg = JSONObject.quote(msg.text)
+                val jsSource = JSONObject.quote(msg.sourceApp)
+                runOnUiThread {
+                    webView.evaluateJavascript(
+                        "window.onNativeWhatsAppMessage && window.onNativeWhatsAppMessage($jsSender, $jsMsg, $jsSource, $silentSync);",
+                        null
+                    )
+                }
+            }
+            return
+        }
+
+        // Si la cola estaba vacía, leer notificaciones activas actuales de WhatsApp y WhatsApp Business en la barra
+        val activeJson = WhatsAppNotificationService.syncActiveNotificationsJson(this)
+        if (activeJson != "[]") {
+            val quotedJson = JSONObject.quote(activeJson)
+            runOnUiThread {
+                webView.evaluateJavascript(
+                    "window.onNativeWhatsAppBatch && window.onNativeWhatsAppBatch($quotedJson, $silentSync);",
+                    null
+                )
+            }
+        }
     }
 
     override fun onInit(status: Int) {
@@ -431,6 +475,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         @JavascriptInterface
         fun replyToWhatsApp(contact: String, message: String): Boolean {
             return WhatsAppNotificationService.replyToWhatsAppContact(this@MainActivity, contact, message)
+        }
+
+        @JavascriptInterface
+        fun syncActiveWhatsAppMessages(): String {
+            return WhatsAppNotificationService.syncActiveNotificationsJson(this@MainActivity)
         }
 
         @JavascriptInterface

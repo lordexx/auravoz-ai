@@ -94,8 +94,10 @@ export class WhatsAppBridgeStore {
     return new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' });
   }
 
-  receiveIncomingWhatsApp({ contact, avatar, subtitle, messages }) {
-    const texts = Array.isArray(messages) ? messages : [String(messages)];
+  receiveIncomingWhatsApp({ contact, avatar, subtitle, messages, sourceApp = 'WhatsApp', silentQueue = false }) {
+    const texts = (Array.isArray(messages) ? messages : [String(messages)]).filter((t) => String(t || '').trim());
+    if (!texts.length) return null;
+
     if (!this.threads[contact]) {
       const initials =
         avatar ||
@@ -108,17 +110,25 @@ export class WhatsAppBridgeStore {
       this.threads[contact] = {
         contact,
         avatar: initials,
-        subtitle: subtitle || 'en línea',
+        subtitle: subtitle || sourceApp || 'en línea',
         unread: 0,
         messages: []
       };
     }
 
     const thread = this.threads[contact];
+    if (subtitle) thread.subtitle = subtitle;
     const time = this._nowTime();
     const addedIds = [];
+    const addedTexts = [];
+
+    // Evitar duplicados si sincronizamos notificaciones activas que ya están en pantalla
+    const recentTexts = new Set(thread.messages.slice(-5).map((m) => `${m.from}:${m.text}`));
 
     for (const txt of texts) {
+      if (silentQueue && recentTexts.has(`them:${txt}`)) {
+        continue;
+      }
       const id = `wa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       thread.messages.push({
         id,
@@ -129,13 +139,19 @@ export class WhatsAppBridgeStore {
       });
       thread.unread += 1;
       addedIds.push(id);
+      addedTexts.push(txt);
+    }
+
+    if (!addedTexts.length) {
+      return this.pendingQueue.find((p) => p.contact === contact) || null;
     }
 
     const notificationPacket = {
       id: `notif-${Date.now()}`,
       contact,
-      texts,
-      combinedText: texts.join(' '),
+      sourceApp,
+      texts: addedTexts,
+      combinedText: addedTexts.join(' '),
       messageIds: addedIds,
       receivedAt: time
     };

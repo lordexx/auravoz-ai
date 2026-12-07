@@ -10,6 +10,15 @@
   "background_color": "#070b14",
   "theme_color": "#10b981",
   "lang": "es",
+  "share_target": {
+    "action": "./index.html",
+    "method": "GET",
+    "params": {
+      "title": "shared_title",
+      "text": "shared_text",
+      "url": "shared_url"
+    }
+  },
   "icons": [
     {
       "src": "./icons/icon-192.png",

@@ -2,24 +2,101 @@ package com.lordexx.auravoz
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.Person
 import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Parcelable
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.speech.tts.TextToSpeech
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedDeque
 
 class WhatsAppNotificationService : NotificationListenerService() {
 
+    data class CapturedMessage(
+        val key: String,
+        val packageName: String,
+        val sourceApp: String,
+        val sender: String,
+        val text: String,
+        val timestamp: Long
+    )
+
     companion object {
         const val ACTION_WHATSAPP_INCOMING = "com.lordexx.auravoz.WHATSAPP_INCOMING"
-        private val WHATSAPP_PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
+        private val WHATSAPP_PACKAGES = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b" // WhatsApp Business oficial
+        )
+
+        @Volatile
+        var instance: WhatsAppNotificationService? = null
+
         private val pendingReplyActions = ConcurrentHashMap<String, Notification.Action>()
+        private val seenMessageSignatures = ConcurrentHashMap<String, Long>()
+        private val queuedMessages = ConcurrentLinkedDeque<CapturedMessage>()
+
+        fun isWhatsAppPackage(pkg: String?): Boolean {
+            if (pkg.isNullOrBlank()) return false
+            // Cubre WhatsApp, WhatsApp Business y variantes Dual App / clonadas en Xiaomi/Samsung
+            return pkg in WHATSAPP_PACKAGES || pkg.contains("whatsapp", ignoreCase = true)
+        }
+
+        fun getSourceAppLabel(pkg: String?): String {
+            return if (pkg != null && pkg.contains("w4b", ignoreCase = true)) {
+                "WhatsApp Business"
+            } else {
+                "WhatsApp"
+            }
+        }
+
+        fun drainQueuedMessages(): List<CapturedMessage> {
+            val out = mutableListOf<CapturedMessage>()
+            while (true) {
+                val item = queuedMessages.pollFirst() ?: break
+                out.add(item)
+            }
+            return out
+        }
+
+        fun syncActiveNotificationsJson(context: Context): String {
+            val svc = instance ?: return "[]"
+            val collected = JSONArray()
+            try {
+                val active = svc.activeNotifications ?: emptyArray()
+                for (sbn in active) {
+                    if (!isWhatsAppPackage(sbn.packageName)) continue
+                    val extracted = svc.extractMessagesFromSbn(sbn)
+                    for (msg in extracted) {
+                        collected.put(
+                            JSONObject().apply {
+                                put("sender", msg.sender)
+                                put("message", msg.text)
+                                put("sourceApp", msg.sourceApp)
+                                put("packageName", msg.packageName)
+                                put("timestamp", msg.timestamp)
+                            }
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // El servicio puede no estar conectado aún si falta el permiso de notificaciones
+            }
+            return collected.toString()
+        }
 
         fun replyToWhatsAppContact(context: Context, contactQuery: String, messageText: String): Boolean {
             val normalizedQuery = contactQuery.trim().lowercase()
@@ -53,7 +130,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
                     AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
                     AudioDeviceInfo.TYPE_BLE_HEADSET,
-                    AudioDeviceInfo.TYPE_BLE_SPEAKER -> {
+                    AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                    AudioDeviceInfo.TYPE_HEARING_AID -> {
                         val name = device.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Audífonos Bluetooth"
                         return Pair(true, name)
                     }
@@ -67,40 +145,212 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     }
                 }
             }
+            @Suppress("DEPRECATION")
+            if (audioManager.isBluetoothA2dpOn || audioManager.isWiredHeadsetOn) {
+                return Pair(true, "Audífonos Conectados")
+            }
             return Pair(false, "Altavoz del Celular")
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var neuralTts: NeuralButlerTts? = null
+    private var systemTts: TextToSpeech? = null
+    private var systemTtsReady = false
+    private var pendingSystemPhrase: String? = null
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        instance = this
+        // Al conectarse, capturar mensajes no leídos ya presentes en WhatsApp / WhatsApp Business
+        try {
+            val active = activeNotifications ?: emptyArray()
+            for (sbn in active) {
+                if (isWhatsAppPackage(sbn.packageName)) {
+                    val extracted = extractMessagesFromSbn(sbn)
+                    for (msg in extracted) {
+                        enqueueForUi(msg)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        if (instance === this) instance = null
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.packageName !in WHATSAPP_PACKAGES) return
-        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        if (sbn == null || !isWhatsAppPackage(sbn.packageName)) return
 
-        val extras = sbn.notification.extras ?: return
-        val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: return
-        if (sender.isBlank() || text.isBlank()) return
+        val extracted = extractMessagesFromSbn(sbn)
+        if (extracted.isEmpty()) return
 
-        // Guardar RemoteInput oficial de WhatsApp para responder directamente desde el teléfono
-        sbn.notification.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }?.let { replyAction ->
-            pendingReplyActions[sender.lowercase()] = replyAction
+        for (msg in extracted) {
+            val sig = "${msg.packageName}|${msg.sender}|${msg.text}"
+            val now = System.currentTimeMillis()
+            val prevTime = seenMessageSignatures[sig] ?: 0L
+            if (now - prevTime < 4500L) continue
+            seenMessageSignatures[sig] = now
+            if (seenMessageSignatures.size > 150) {
+                seenMessageSignatures.clear()
+            }
+
+            enqueueForUi(msg)
+
+            val broadcast = Intent(ACTION_WHATSAPP_INCOMING).apply {
+                setPackage(packageName)
+                putExtra("sender", msg.sender)
+                putExtra("message", msg.text)
+                putExtra("sourceApp", msg.sourceApp)
+                putExtra("packageName", msg.packageName)
+            }
+            sendBroadcast(broadcast)
+
+            // Si la app está en segundo plano o pantalla apagada, avisar de forma nativa en los audífonos
+            if (!MainActivity.isForeground) {
+                announceInBackground(msg.sender, msg.text, msg.sourceApp)
+            }
+        }
+    }
+
+    private fun enqueueForUi(msg: CapturedMessage) {
+        queuedMessages.addLast(msg)
+        while (queuedMessages.size > 40) {
+            queuedMessages.pollFirst()
+        }
+    }
+
+    private fun extractMessagesFromSbn(sbn: StatusBarNotification): List<CapturedMessage> {
+        val notification = sbn.notification ?: return emptyList()
+        val extras = notification.extras ?: return emptyList()
+        val pkg = sbn.packageName
+        val sourceApp = getSourceAppLabel(pkg)
+
+        // Guardar RemoteInput oficial (soporta tanto notificación individual como child de MessagingStyle)
+        val replyAction = notification.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }
+
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
+            ?: ""
+        val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim() ?: ""
+
+        val results = mutableListOf<CapturedMessage>()
+
+        // 1. Extraer mensajes estructurados MessagingStyle (muy usado en WhatsApp Business)
+        val msgParcelables: Array<Parcelable>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)
         }
 
-        val broadcast = Intent(ACTION_WHATSAPP_INCOMING).apply {
-            setPackage(packageName)
-            putExtra("sender", sender)
-            putExtra("message", text)
-        }
-        sendBroadcast(broadcast)
+        if (!msgParcelables.isNullOrEmpty()) {
+            // Tomar los últimos mensajes recientes del hilo (hasta 3)
+            val recentBundles = msgParcelables.filterIsInstance<Bundle>().takeLast(3)
+            for (b in recentBundles) {
+                val msgText = b.getCharSequence("text")?.toString()?.trim() ?: ""
+                if (msgText.isBlank() || isPlaceholderSystemText(msgText)) continue
 
-        // App en segundo plano / pantalla apagada: avisar de forma nativa en los audífonos
-        if (!MainActivity.isForeground) {
-            announceInBackground(sender, text)
+                var msgSender = ""
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val person = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        b.getParcelable("sender_person", Person::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        b.getParcelable("sender_person")
+                    }
+                    msgSender = person?.name?.toString()?.trim() ?: ""
+                }
+                if (msgSender.isBlank()) {
+                    msgSender = b.getCharSequence("sender")?.toString()?.trim() ?: ""
+                }
+                if (msgSender.isBlank() || msgSender.equals("Tú", ignoreCase = true) || msgSender.equals("You", ignoreCase = true)) {
+                    msgSender = cleanTitleSender(rawTitle, sourceApp)
+                }
+
+                if (msgSender.isNotBlank()) {
+                    registerReplyTarget(msgSender, rawTitle, replyAction)
+                    results.add(CapturedMessage(sbn.key, pkg, sourceApp, msgSender, msgText, sbn.postTime))
+                }
+            }
+            if (results.isNotEmpty()) return results
         }
+
+        // 2. Si es notificación agrupada o resumen, revisar EXTRA_TEXT_LINES
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        if (!lines.isNullOrEmpty()) {
+            for (line in lines.takeLast(3)) {
+                val lineStr = line?.toString()?.trim() ?: continue
+                if (lineStr.isBlank() || isPlaceholderSystemText(lineStr)) continue
+
+                val colonIdx = lineStr.indexOf(':')
+                if (colonIdx in 2..35) {
+                    val lineSender = cleanTitleSender(lineStr.substring(0, colonIdx), sourceApp)
+                    val lineMsg = lineStr.substring(colonIdx + 1).trim()
+                    if (lineSender.isNotBlank() && lineMsg.isNotBlank()) {
+                        registerReplyTarget(lineSender, rawTitle, replyAction)
+                        results.add(CapturedMessage(sbn.key, pkg, sourceApp, lineSender, lineMsg, sbn.postTime))
+                    }
+                } else {
+                    val senderFallback = cleanTitleSender(rawTitle, sourceApp)
+                    if (senderFallback.isNotBlank()) {
+                        registerReplyTarget(senderFallback, rawTitle, replyAction)
+                        results.add(CapturedMessage(sbn.key, pkg, sourceApp, senderFallback, lineStr, sbn.postTime))
+                    }
+                }
+            }
+            if (results.isNotEmpty()) return results
+        }
+
+        // 3. Ignorar resúmenes puros sin contenido real (ej: "3 mensajes de 2 chats")
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) {
+            return emptyList()
+        }
+
+        // 4. Notificación estándar individual (BIG_TEXT o EXTRA_TEXT)
+        val bestBody = if (bigText.length > rawText.length) bigText else rawText
+        val cleanSender = cleanTitleSender(rawTitle, sourceApp)
+        if (cleanSender.isNotBlank() && bestBody.isNotBlank() && !isPlaceholderSystemText(bestBody)) {
+            registerReplyTarget(cleanSender, rawTitle, replyAction)
+            results.add(CapturedMessage(sbn.key, pkg, sourceApp, cleanSender, bestBody, sbn.postTime))
+        }
+
+        return results
+    }
+
+    private fun registerReplyTarget(sender: String, rawTitle: String, action: Notification.Action?) {
+        if (action == null) return
+        pendingReplyActions[sender.lowercase()] = action
+        if (rawTitle.isNotBlank()) {
+            pendingReplyActions[rawTitle.lowercase()] = action
+        }
+    }
+
+    private fun cleanTitleSender(rawTitle: String, sourceApp: String): String {
+        val cleaned = rawTitle
+            .replace(Regex("\\(\\d+\\s+mensajes?.*\\)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (cleaned.equals("WhatsApp", ignoreCase = true) || cleaned.equals("WhatsApp Business", ignoreCase = true)) {
+            return sourceApp
+        }
+        return cleaned
+    }
+
+    private fun isPlaceholderSystemText(text: String): Boolean {
+        val lower = text.lowercase()
+        return lower.contains("buscando mensajes nuevos") ||
+            lower.contains("checking for new messages") ||
+            lower.contains("web está activo") ||
+            lower.contains("esperando este mensaje") ||
+            Regex("^\\d+\\s+mensajes?\\s+(nuevos?|de\\s+\\d+\\s+chats?)$").matches(lower)
     }
 
     private fun prefs() = getSharedPreferences("auravoz_prefs", Context.MODE_PRIVATE)
 
-    private fun announceInBackground(sender: String, text: String) {
+    private fun announceInBackground(sender: String, text: String, sourceApp: String) {
         val p = prefs()
         if (!p.getBoolean("auto_announce", true)) return
         if (!hasHeadphonesConnected(this).first) return
@@ -109,42 +359,70 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val persona = p.getString("persona_id", "jarvis_alvaro") ?: "jarvis_alvaro"
 
         val phrase = when (mode) {
-            "read_direct" -> "Mensaje de $sender: $text"
+            "read_direct" -> "Mensaje de $sourceApp de $sender: $text"
             "summary_direct" -> {
                 val short = text.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
-                "En síntesis, señor, $sender indica: $short"
+                "En síntesis, señor, $sender por $sourceApp indica: $short"
             }
-            else -> "Disculpe señor, tiene un mensaje nuevo de $sender. Abra la aplicación y diga léelo, para escucharlo."
+            else -> "Disculpe señor, tiene un mensaje nuevo en $sourceApp de $sender. Abra la aplicación y diga léelo, para escucharlo."
         }
 
-        if (neuralTts == null) neuralTts = NeuralButlerTts(applicationContext)
-        neuralTts?.speak(
-            personaId = persona,
-            text = phrase,
-            onDone = {},
-            onFallbackOffline = { speakWithSystemTts(phrase) }
-        )
+        mainHandler.post {
+            requestSpeechAudioFocus()
+            if (neuralTts == null) neuralTts = NeuralButlerTts(applicationContext)
+            neuralTts?.speak(
+                personaId = persona,
+                text = phrase,
+                onDone = {},
+                onFallbackOffline = {
+                    mainHandler.post { speakWithSystemTts(phrase) }
+                }
+            )
+        }
+    }
+
+    private fun requestSpeechAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                am.requestAudioFocus(focusReq)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun speakWithSystemTts(phrase: String) {
         if (systemTts == null) {
+            pendingSystemPhrase = phrase
             systemTts = TextToSpeech(applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
+                    systemTtsReady = true
                     systemTts?.language = Locale("es", "ES")
                     systemTts?.setPitch(0.80f)
-                    systemTts?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "auravoz-bg")
+                    val toSpeak = pendingSystemPhrase
+                    pendingSystemPhrase = null
+                    if (!toSpeak.isNullOrBlank()) {
+                        systemTts?.speak(toSpeak, TextToSpeech.QUEUE_FLUSH, null, "auravoz-bg")
+                    }
                 }
             }
-        } else {
+        } else if (systemTtsReady) {
             systemTts?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "auravoz-bg")
+        } else {
+            pendingSystemPhrase = phrase
         }
     }
 
-    private var neuralTts: NeuralButlerTts? = null
-    private var systemTts: TextToSpeech? = null
-
     override fun onDestroy() {
         super.onDestroy()
+        if (instance === this) instance = null
         neuralTts?.stop()
         systemTts?.shutdown()
     }

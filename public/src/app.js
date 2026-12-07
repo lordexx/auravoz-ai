@@ -21,7 +21,8 @@ import {
   openWhatsAppNotificationPermissionSettings,
   toggleAndroidPocketService,
   sendNativeWhatsAppReply,
-  syncNativeAutoWhatsAppConfig
+  syncNativeAutoWhatsAppConfig,
+  syncNativeActiveWhatsApp
 } from './nativeBridge.js';
 
 const memory = new PersonalMemoryStore();
@@ -94,7 +95,10 @@ const el = {
   autoWaStatusText: document.getElementById('autoWaStatusText'),
   toggleAutoAnnounceWa: document.getElementById('toggleAutoAnnounceWa'),
   waAnnounceModeSelect: document.getElementById('waAnnounceModeSelect'),
-  btnTestAutoWaAlert: document.getElementById('btnTestAutoWaAlert')
+  btnTestAutoWaAlert: document.getElementById('btnTestAutoWaAlert'),
+  waBridgeStatusNotice: document.getElementById('waBridgeStatusNotice'),
+  btnSyncRealWhatsApp: document.getElementById('btnSyncRealWhatsApp'),
+  btnPasteWspBusiness: document.getElementById('btnPasteWspBusiness')
 };
 
 function switchMobileTab(viewId) {
@@ -265,9 +269,13 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
 
   switch (parsed.intent) {
     case 'READ_MESSAGE': {
-      const msgPacket = pendingNotif || lastActiveMessageContext;
+      // Si no hay cola local aún y estamos en APK Android, sincronizar notificaciones activas de WhatsApp / Business primero
+      if (!pendingNotif && isNativeAndroidApp()) {
+        pullRealWhatsAppFromPhone({ announceIfFound: false });
+      }
+      const msgPacket = waStore.getCurrentPendingNotification() || lastActiveMessageContext;
       if (!msgPacket) {
-        agentSay('Disculpe señor, por el momento no tiene mensajes nuevos pendientes en WhatsApp.');
+        agentSay('Disculpe señor, por el momento no tiene mensajes nuevos pendientes en WhatsApp ni WhatsApp Business.');
         return;
       }
       lastActiveMessageContext = msgPacket;
@@ -275,7 +283,8 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
       memory.recordContactInteraction(msgPacket.contact, 'read');
       renderMemoryPanels();
 
-      agentSay(`Con gusto, señor. Mensaje de ${msgPacket.contact}: ${msgPacket.combinedText}. ¿Desea responderle o lo pasamos?`, 'WhatsApp');
+      const appTag = msgPacket.sourceApp ? ` (${msgPacket.sourceApp})` : '';
+      agentSay(`Con gusto, señor. Mensaje de ${msgPacket.contact}${appTag}: ${msgPacket.combinedText}. ¿Desea responderle o lo pasamos?`, msgPacket.sourceApp || 'WhatsApp');
       break;
     }
 
@@ -396,7 +405,12 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
 
 function triggerIncomingWhatsApp(payload) {
   const notif = waStore.receiveIncomingWhatsApp(payload);
+  if (!notif) return null;
   lastActiveMessageContext = notif;
+
+  if (payload.silentQueue) {
+    return notif;
+  }
 
   const learnedContact = memory.state.contacts[notif.contact];
   let suggestion = '¿Desea que proceda a leerlo, que lo resuma o lo pasamos?';
@@ -407,28 +421,76 @@ function triggerIncomingWhatsApp(payload) {
   }
 
   if (!memory.state.autoAnnounceWhatsApp) {
-    appendFeed('warn', `WhatsApp de ${notif.contact} recibido. Aviso automático desactivado.`, 'Aviso OFF');
-    return;
+    appendFeed('warn', `${notif.sourceApp || 'WhatsApp'} de ${notif.contact} recibido. Aviso automático desactivado.`, 'Aviso OFF');
+    return notif;
   }
 
   if (!audioCtrl.isEarphoneActive()) {
-    appendFeed('warn', `WhatsApp de ${notif.contact} recibido en silencio (sin audífonos).`, 'Privacidad');
-    return;
+    appendFeed('warn', `${notif.sourceApp || 'WhatsApp'} de ${notif.contact} recibido en silencio (sin audífonos).`, 'Privacidad');
+    return notif;
   }
 
+  const appPrefix = notif.sourceApp === 'WhatsApp Business' ? ' en WhatsApp Business' : '';
   const mode = memory.state.waAnnounceMode || 'ask';
   if (mode === 'read_direct') {
     waStore.markCurrentNotificationHandled('read');
     memory.recordContactInteraction(notif.contact, 'read');
     renderMemoryPanels();
-    agentSay(`Mensaje de ${notif.contact}: ${notif.combinedText}. ¿Desea responderle?`, 'Lectura Automática');
+    agentSay(`Mensaje${appPrefix} de ${notif.contact}: ${notif.combinedText}. ¿Desea responderle?`, notif.sourceApp || 'Lectura Automática');
   } else if (mode === 'summary_direct') {
     waStore.markCurrentNotificationHandled('summarized');
     memory.recordContactInteraction(notif.contact, 'summarize');
     renderMemoryPanels();
     agentSay(summarizeSpanishConversation(notif.texts, notif.contact), 'Resumen Automático');
   } else {
-    agentSay(`Disculpe señor, tiene un mensaje nuevo de ${notif.contact}. ${suggestion}`, 'Mayordomo');
+    agentSay(`Disculpe señor, tiene un mensaje nuevo${appPrefix} de ${notif.contact}. ${suggestion}`, notif.sourceApp || 'Mayordomo');
+  }
+  return notif;
+}
+
+function pullRealWhatsAppFromPhone({ announceIfFound = true } = {}) {
+  if (!isNativeAndroidApp()) return 0;
+  const perms = getAndroidPermissionsState();
+  if (!perms.notificationListenerGranted) {
+    el.nativeSetupCard?.classList.remove('hidden');
+    requestWhatsAppAccessWithDisclosure();
+    return 0;
+  }
+  const items = syncNativeActiveWhatsApp();
+  let added = 0;
+  for (const item of items) {
+    const res = triggerIncomingWhatsApp({
+      contact: String(item.sender || 'Contacto WSP Business'),
+      subtitle: item.sourceApp || 'WhatsApp Business',
+      sourceApp: item.sourceApp || 'WhatsApp',
+      messages: [String(item.message || '')],
+      silentQueue: true
+    });
+    if (res) added++;
+  }
+  if (added > 0 && announceIfFound) {
+    const latest = waStore.getCurrentPendingNotification();
+    if (latest) {
+      agentSay(`Sincronicé ${added} mensaje(s) pendiente(s) de ${latest.sourceApp || 'WhatsApp'}. El más reciente es de ${latest.contact}. ¿Lo leo o lo resumo?`, latest.sourceApp || 'Sincronizado');
+    }
+  }
+  return added;
+}
+
+function updateWaBridgeNotice() {
+  if (!el.waBridgeStatusNotice) return;
+  if (isNativeAndroidApp()) {
+    const perms = getAndroidPermissionsState();
+    if (perms.notificationListenerGranted) {
+      el.waBridgeStatusNotice.innerHTML =
+        '✅ <strong>Conectado a WhatsApp y WhatsApp Business</strong> del celular. Si ya tenías mensajes sin leer, pulsa «🔄 Leer WSP / Business».';
+    } else {
+      el.waBridgeStatusNotice.innerHTML =
+        '⚠️ Falta autorizar el permiso de notificaciones para leer tu <strong>WhatsApp Business</strong>. Toca «Activar Acceso WhatsApp» arriba.';
+    }
+  } else {
+    el.waBridgeStatusNotice.innerHTML =
+      '🌐 Estás en el <strong>Navegador Web (PWA)</strong>: Chrome no puede leer notificaciones de WhatsApp Business automáticamente. Usa <strong>«📋 Pegar WSP»</strong> o instala el <strong>APK Android</strong>.';
   }
 }
 
@@ -453,14 +515,43 @@ function applyAutoAnnounceUI() {
   });
 }
 
-// Callback global invocado por WhatsAppNotificationService.kt dentro del APK Android real
+// Callbacks globales invocados por WhatsAppNotificationService.kt / MainActivity.kt dentro del APK Android real
 if (typeof window !== 'undefined') {
-  window.onNativeWhatsAppMessage = (sender, messageText) => {
+  window.onNativeWhatsAppMessage = (sender, messageText, sourceApp = 'WhatsApp', silentSync = false) => {
     triggerIncomingWhatsApp({
       contact: String(sender || 'Contacto WhatsApp'),
-      subtitle: 'WhatsApp del Celular',
-      messages: [String(messageText || '')]
+      subtitle: `${sourceApp} del Celular`,
+      sourceApp: String(sourceApp || 'WhatsApp'),
+      messages: [String(messageText || '')],
+      silentQueue: Boolean(silentSync)
     });
+  };
+
+  window.onNativeWhatsAppBatch = (jsonStr, silentSync = true) => {
+    try {
+      const list = JSON.parse(jsonStr || '[]');
+      if (!Array.isArray(list)) return;
+      for (const item of list) {
+        triggerIncomingWhatsApp({
+          contact: String(item.sender || 'Contacto WSP Business'),
+          subtitle: `${item.sourceApp || 'WhatsApp'} del Celular`,
+          sourceApp: String(item.sourceApp || 'WhatsApp'),
+          messages: [String(item.message || '')],
+          silentQueue: Boolean(silentSync)
+        });
+      }
+    } catch {
+      // Ignorar JSON inválido
+    }
+  };
+
+  window.onAuraVozPermissionSync = (granted) => {
+    if (granted) {
+      el.nativeSetupCard?.classList.add('hidden');
+    } else if (isNativeAndroidApp()) {
+      el.nativeSetupCard?.classList.remove('hidden');
+    }
+    updateWaBridgeNotice();
   };
 }
 
@@ -877,6 +968,42 @@ el.btnClearLog.addEventListener('click', () => {
   el.agentFeed.innerHTML = '';
 });
 
+el.btnSyncRealWhatsApp?.addEventListener('click', () => {
+  if (!isNativeAndroidApp()) {
+    appendFeed(
+      'warn',
+      'La lectura automática de notificaciones de WhatsApp Business requiere el APK Android instalado (con permiso de notificaciones). En navegador puedes usar «📋 Pegar WSP».',
+      'Modo Web'
+    );
+    return;
+  }
+  const count = pullRealWhatsAppFromPhone({ announceIfFound: true });
+  if (count === 0) {
+    appendFeed('agent', 'No hay notificaciones nuevas de WhatsApp o WhatsApp Business en la barra del celular.', 'Sincronizado');
+  }
+});
+
+el.btnPasteWspBusiness?.addEventListener('click', async () => {
+  try {
+    const clip = await navigator.clipboard.readText();
+    if (clip && clip.trim()) {
+      triggerIncomingWhatsApp({
+        contact: 'WhatsApp Business',
+        subtitle: 'Mensaje pegado',
+        sourceApp: 'WhatsApp Business',
+        messages: [clip.trim()]
+      });
+      switchMobileTab('viewHome');
+      return;
+    }
+  } catch {
+    // Portapapeles restringido, abrir formulario rápido
+  }
+  el.customWaSender.value = 'Cliente WSP Business';
+  el.customWaForm.classList.remove('hidden');
+  el.customWaText.focus();
+});
+
 // Instalación directa PWA en 1 toque (cero bloqueos de Google Play Protect)
 let deferredInstallPrompt = null;
 const isStandalone =
@@ -935,7 +1062,27 @@ if (typeof window !== 'undefined' && !isNativeAndroidApp() && !isStandalone) {
   waStore._emit();
   renderMemoryPanels();
   applyAutoAnnounceUI();
+  updateWaBridgeNotice();
   drawWaveform(null);
+
+  // Soporte Web Share Target: si el usuario comparte un mensaje desde WhatsApp Business hacia la PWA
+  if (typeof window !== 'undefined' && window.location.search) {
+    const params = new URLSearchParams(window.location.search);
+    const sharedText = params.get('shared_text') || params.get('text');
+    const sharedTitle = params.get('shared_title') || params.get('title') || 'WhatsApp Business';
+    if (sharedText && sharedText.trim()) {
+      triggerIncomingWhatsApp({
+        contact: sharedTitle.trim(),
+        subtitle: 'Compartido desde WSP Business',
+        sourceApp: 'WhatsApp Business',
+        messages: [sharedText.trim()]
+      });
+    }
+  }
+
+  if (isNativeAndroidApp()) {
+    pullRealWhatsAppFromPhone({ announceIfFound: false });
+  }
 
   appendFeed(
     'agent',

@@ -95,3 +95,15 @@ export function syncNativeAutoWhatsAppConfig({ enabled, mode, personaId }) {
     return false;
   }
 }
+
+export function syncNativeActiveWhatsApp() {
+  const bridge = getNativeBridge();
+  if (!bridge?.syncActiveWhatsAppMessages) return [];
+  try {
+    const raw = bridge.syncActiveWhatsAppMessages();
+    const list = JSON.parse(raw || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}

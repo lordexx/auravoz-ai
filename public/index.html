@@ -182,17 +182,17 @@
         <section id="viewWhatsapp" class="m-view hidden">
           <div class="wa-mobile-card">
             <div class="wa-sim-bar">
-              <span class="wa-sim-title">Probar llegada de mensaje al celular:</span>
-              <div class="wa-sim-btns">
-                <button type="button" class="btn-wa-pill" data-scenario="long_partner">+ Largo (Carlos)</button>
-                <button type="button" class="btn-wa-pill" data-scenario="quick_family">+ Mamá</button>
-                <button type="button" class="btn-wa-pill" data-scenario="noisy_group">+ Grupo</button>
+              <div id="waBridgeStatusNotice" class="wa-bridge-notice"></div>
+              <div class="wa-sim-btns" style="margin-top:6px;">
+                <button type="button" id="btnSyncRealWhatsApp" class="btn-wa-pill">🔄 Leer WSP / Business</button>
+                <button type="button" id="btnPasteWspBusiness" class="btn-wa-pill btn-wa-ghost">📋 Pegar WSP</button>
+                <button type="button" class="btn-wa-pill" data-scenario="long_partner">+ Demo</button>
                 <button type="button" id="btnToggleCustomWa" class="btn-wa-pill btn-wa-ghost">+ Otro</button>
               </div>
               <form id="customWaForm" class="custom-wa-form hidden">
-                <input type="text" id="customWaSender" placeholder="Contacto (ej: Jefe)" required />
+                <input type="text" id="customWaSender" placeholder="Contacto (ej: Cliente WSP Business)" required />
                 <input type="text" id="customWaText" placeholder="Mensaje entrante de WhatsApp..." required />
-                <button type="submit" class="btn btn-primary btn-sm">Simular Entrada</button>
+                <button type="submit" class="btn btn-primary btn-sm">Cargar en Cola de Voz</button>
               </form>
             </div>
 

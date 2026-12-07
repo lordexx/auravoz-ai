@@ -716,6 +716,16 @@ html, body {
   color: #8696a0;
   margin-bottom: 6px;
 }
+
+.wa-bridge-notice {
+  font-size: 0.71rem;
+  line-height: 1.35;
+  color: #cbd5e1;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  border-radius: 9px;
+  padding: 6px 8px;
+}
 .wa-sim-btns {
   display: flex;
   flex-wrap: wrap;

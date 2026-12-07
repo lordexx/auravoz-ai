@@ -91,3 +91,24 @@ test('WhatsAppBridgeStore encola notificaciones y envía respuestas con sello IA
   assert.equal(sent.message.status, 'sent_by_ai');
   assert.equal(wa.getTotalUnread(), 0);
 });
+
+test('WhatsAppBridgeStore soporta WhatsApp Business y evita duplicados al sincronizar', () => {
+  const wa = new WhatsAppBridgeStore();
+  const first = wa.receiveIncomingWhatsApp({
+    contact: 'Cliente Tienda',
+    sourceApp: 'WhatsApp Business',
+    messages: ['Hola, ¿tienes stock para hoy?'],
+    silentQueue: true
+  });
+  assert.equal(first.sourceApp, 'WhatsApp Business');
+  assert.equal(wa.getTotalUnread(), 1);
+
+  const dup = wa.receiveIncomingWhatsApp({
+    contact: 'Cliente Tienda',
+    sourceApp: 'WhatsApp Business',
+    messages: ['Hola, ¿tienes stock para hoy?'],
+    silentQueue: true
+  });
+  assert.equal(dup.contact, 'Cliente Tienda');
+  assert.equal(wa.getTotalUnread(), 1);
+});
