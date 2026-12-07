@@ -11,6 +11,11 @@ import {
 } from '../public/src/voiceBiometrics.js';
 import { PersonalMemoryStore } from '../public/src/memoryStore.js';
 import { WhatsAppBridgeStore, PRESET_INCOMING_SCENARIOS } from '../public/src/whatsappSim.js';
+import {
+  isNativeAndroidApp,
+  getAndroidPermissionsState,
+  getWhatsAppDiagnostics
+} from '../public/src/nativeBridge.js';
 
 test('Motor NLU Offline entiende comandos de lectura, resumen, salto y respuesta WhatsApp', () => {
   assert.equal(parseVoiceCommand('léelo', { hasPendingMessage: true }).intent, 'READ_MESSAGE');
@@ -111,4 +116,33 @@ test('WhatsAppBridgeStore soporta WhatsApp Business y evita duplicados al sincro
   });
   assert.equal(dup.contact, 'Cliente Tienda');
   assert.equal(wa.getTotalUnread(), 1);
+});
+
+test('WhatsAppBridgeStore inicia vacío con 0 hilos inventados y 0 no leídos', () => {
+  const wa = new WhatsAppBridgeStore();
+  assert.deepEqual(Object.keys(wa.threads), []);
+  assert.equal(wa.activeChat, null);
+  assert.deepEqual(wa.pendingQueue, []);
+  assert.equal(wa.getTotalUnread(), 0);
+  assert.equal(wa.getCurrentPendingNotification(), null);
+
+  const replyAttempt = wa.sendWhatsAppReply(null, 'Hola');
+  assert.equal(replyAttempt.error, 'NO_TARGET_CONTACT');
+  assert.equal(replyAttempt.contact, null);
+});
+
+test('nativeBridge reporta entorno no nativo y sin permisos falsos fuera de Android', () => {
+  assert.equal(isNativeAndroidApp(), false);
+
+  const perms = getAndroidPermissionsState();
+  assert.equal(perms.isNative, false);
+  assert.equal(perms.notificationListenerGranted, false);
+  assert.equal(perms.micGranted, false);
+
+  const diag = getWhatsAppDiagnostics();
+  assert.equal(diag.isNative, false);
+  assert.equal(diag.wspBusinessInstalled, false);
+  assert.equal(diag.permissionGranted, false);
+  assert.equal(diag.serviceBound, false);
+  assert.equal(diag.activeRealMessagesCount, 0);
 });

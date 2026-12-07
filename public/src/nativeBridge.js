@@ -23,8 +23,8 @@ export function getAndroidPermissionsState() {
   if (!bridge) {
     return {
       isNative: false,
-      notificationListenerGranted: true,
-      micGranted: true,
+      notificationListenerGranted: false,
+      micGranted: false,
       earphonesHardwareConnected: false,
       pocketServiceRunning: false
     };
@@ -43,6 +43,58 @@ export function getAndroidPermissionsState() {
       micGranted: false,
       earphonesHardwareConnected: false,
       pocketServiceRunning: false
+    };
+  }
+}
+
+export function getWhatsAppDiagnostics() {
+  const bridge = getNativeBridge();
+  if (!bridge) {
+    return {
+      isNative: false,
+      wspBusinessInstalled: false,
+      whatsappInstalled: false,
+      permissionGranted: false,
+      serviceBound: false,
+      activeRealMessagesCount: 0,
+      activePackagesSample: []
+    };
+  }
+
+  try {
+    if (bridge.getWhatsAppDiagnosticsJson) {
+      const raw = bridge.getWhatsAppDiagnosticsJson();
+      const parsed = JSON.parse(raw || '{}');
+      return {
+        isNative: true,
+        wspBusinessInstalled: Boolean(parsed.w4bInstalled ?? parsed.wspBusinessInstalled),
+        whatsappInstalled: Boolean(parsed.waInstalled ?? parsed.whatsappInstalled),
+        permissionGranted: Boolean(parsed.listenerSettingEnabled ?? parsed.permissionGranted),
+        serviceBound: Boolean(parsed.listenerServiceBound ?? parsed.serviceBound),
+        activeRealMessagesCount: Number(parsed.activeWspNotifsCount ?? parsed.activeRealMessagesCount ?? 0),
+        activePackagesSample: Array.isArray(parsed.activePackagesSample) ? parsed.activePackagesSample : []
+      };
+    }
+
+    const perms = getAndroidPermissionsState();
+    return {
+      isNative: true,
+      wspBusinessInstalled: false,
+      whatsappInstalled: false,
+      permissionGranted: Boolean(perms.notificationListenerGranted),
+      serviceBound: false,
+      activeRealMessagesCount: 0,
+      activePackagesSample: []
+    };
+  } catch {
+    return {
+      isNative: true,
+      wspBusinessInstalled: false,
+      whatsappInstalled: false,
+      permissionGranted: false,
+      serviceBound: false,
+      activeRealMessagesCount: 0,
+      activePackagesSample: []
     };
   }
 }

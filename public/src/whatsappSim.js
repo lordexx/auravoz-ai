@@ -38,56 +38,21 @@ export const PRESET_INCOMING_SCENARIOS = {
 export class WhatsAppBridgeStore {
   constructor(onUpdate) {
     this.onUpdate = onUpdate;
-    this.activeChat = 'Carlos Socio';
-    this.pendingQueue = []; // Cola de notificaciones aún no procesadas por voz
+    this.activeChat = null;
+    this.pendingQueue = []; // Cola de notificaciones reales aún no procesadas por voz
+    this.threads = {}; // Inicia vacío: nunca inventa chats ni mensajes falsos
+  }
 
-    this.threads = {
-      'Carlos Socio': {
-        contact: 'Carlos Socio',
-        avatar: 'CS',
-        subtitle: 'en línea',
-        unread: 0,
-        messages: [
-          {
-            id: 'm-init-1',
-            from: 'them',
-            text: 'Quedamos atentos al lanzamiento de la beta hoy.',
-            time: '21:40',
-            status: 'read'
-          }
-        ]
-      },
-      'Mamá': {
-        contact: 'Mamá',
-        avatar: 'MA',
-        subtitle: 'últ. vez hoy 21:55',
-        unread: 0,
-        messages: [
-          {
-            id: 'm-init-2',
-            from: 'me',
-            text: 'Más tarde te aviso apenas salga ma.',
-            time: '20:15',
-            status: 'sent'
-          }
-        ]
-      },
-      'Grupo Trabajo': {
-        contact: 'Grupo Trabajo',
-        avatar: 'GT',
-        subtitle: 'Ana, Pedro, Tú...',
-        unread: 0,
-        messages: [
-          {
-            id: 'm-init-3',
-            from: 'them',
-            text: 'Bienvenidos al canal general del equipo.',
-            time: '18:00',
-            status: 'read'
-          }
-        ]
-      }
-    };
+  loadDemoScenario(scenarioKey = 'long_partner') {
+    const sc = PRESET_INCOMING_SCENARIOS[scenarioKey];
+    if (!sc) return null;
+    return this.receiveIncomingWhatsApp({
+      contact: sc.contact,
+      avatar: sc.avatar,
+      subtitle: `${sc.role} (Demo)`,
+      sourceApp: 'Demo Simulada',
+      messages: sc.messages
+    });
   }
 
   _nowTime() {
@@ -183,6 +148,9 @@ export class WhatsAppBridgeStore {
 
   sendWhatsAppReply(targetContact, replyText) {
     let resolvedContact = targetContact || this.getCurrentPendingNotification()?.contact || this.activeChat;
+    if (!resolvedContact) {
+      return { contact: null, message: null, error: 'NO_TARGET_CONTACT' };
+    }
 
     // Búsqueda flexible por nombre parcial ("carlos" -> "Carlos Socio", "mama" -> "Mamá")
     const normalize = (s) =>

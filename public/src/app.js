@@ -12,12 +12,13 @@ import { verifySpeakerBiometrics, createIntruderTestSample } from './voiceBiomet
 import { PersonalMemoryStore } from './memoryStore.js';
 import { EarphoneAudioController } from './earphoneAudio.js';
 import { BUTLER_PERSONAS, DEFAULT_BUTLER_ID } from './butlerVoicesCatalog.js';
-import { WhatsAppBridgeStore, PRESET_INCOMING_SCENARIOS } from './whatsappSim.js';
+import { WhatsAppBridgeStore } from './whatsappSim.js';
 import { HybridCloudBridge } from './cloudBoost.js';
 import { initOtaAndServiceWorker, checkRemoteGitHubOta } from './otaUpdater.js';
 import {
   isNativeAndroidApp,
   getAndroidPermissionsState,
+  getWhatsAppDiagnostics,
   openWhatsAppNotificationPermissionSettings,
   toggleAndroidPocketService,
   sendNativeWhatsAppReply,
@@ -98,7 +99,14 @@ const el = {
   btnTestAutoWaAlert: document.getElementById('btnTestAutoWaAlert'),
   waBridgeStatusNotice: document.getElementById('waBridgeStatusNotice'),
   btnSyncRealWhatsApp: document.getElementById('btnSyncRealWhatsApp'),
-  btnPasteWspBusiness: document.getElementById('btnPasteWspBusiness')
+  btnPasteWspBusiness: document.getElementById('btnPasteWspBusiness'),
+  homeWspStatusCard: document.getElementById('homeWspStatusCard'),
+  homeWspEnvBadge: document.getElementById('homeWspEnvBadge'),
+  homeWspMetrics: document.getElementById('homeWspMetrics'),
+  homeWspHint: document.getElementById('homeWspHint'),
+  waDiagnosticsPanel: document.getElementById('waDiagnosticsPanel'),
+  waDiagMetrics: document.getElementById('waDiagMetrics'),
+  btnRefreshWspDiag: document.getElementById('btnRefreshWspDiag')
 };
 
 function switchMobileTab(viewId) {
@@ -108,6 +116,9 @@ function switchMobileTab(viewId) {
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === viewId);
   });
+  if (viewId === 'viewHome' || viewId === 'viewWhatsapp') {
+    updateWaBridgeNotice();
+  }
 }
 
 document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
@@ -271,11 +282,16 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
     case 'READ_MESSAGE': {
       // Si no hay cola local aún y estamos en APK Android, sincronizar notificaciones activas de WhatsApp / Business primero
       if (!pendingNotif && isNativeAndroidApp()) {
-        pullRealWhatsAppFromPhone({ announceIfFound: false });
+        pullRealWhatsAppFromPhone({ announceIfFound: false, showDisclosure: false });
       }
       const msgPacket = waStore.getCurrentPendingNotification() || lastActiveMessageContext;
       if (!msgPacket) {
-        agentSay('Disculpe señor, por el momento no tiene mensajes nuevos pendientes en WhatsApp ni WhatsApp Business.');
+        agentSay(
+          isNativeAndroidApp()
+            ? 'Disculpe señor, por el momento no tiene mensajes nuevos pendientes en WhatsApp ni WhatsApp Business.'
+            : 'En el navegador Chrome Web no puedo acceder a tu WhatsApp Business. Instala el APK Android o usa «Pegar WSP».',
+          isNativeAndroidApp() ? 'WhatsApp' : 'Modo Web'
+        );
         return;
       }
       lastActiveMessageContext = msgPacket;
@@ -291,8 +307,17 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
     case 'SUMMARIZE_MESSAGE': {
       const msgPacket = pendingNotif || lastActiveMessageContext;
       if (!msgPacket) {
-        const activeThread = waStore.threads[waStore.activeChat];
-        const recentTexts = activeThread?.messages.slice(-4).map((m) => m.text) || [];
+        const activeThread = waStore.activeChat ? waStore.threads[waStore.activeChat] : null;
+        if (!activeThread || !activeThread.messages?.length) {
+          agentSay(
+            isNativeAndroidApp()
+              ? 'Disculpe señor, por el momento no tiene mensajes nuevos de WhatsApp Business para resumir.'
+              : 'En el navegador Web no hay mensajes reales de WhatsApp Business para resumir. Instala el APK Android o pega un mensaje manual.',
+            isNativeAndroidApp() ? 'WhatsApp' : 'Modo Web'
+          );
+          return;
+        }
+        const recentTexts = activeThread.messages.slice(-4).map((m) => m.text);
         agentSay(summarizeSpanishConversation(recentTexts, waStore.activeChat), 'Resumen Offline');
         return;
       }
@@ -325,24 +350,60 @@ async function handleIncomingVoiceCommand(rawText, { liveVoiceProfile = null, is
 
     case 'REPLY_WHATSAPP': {
       const contact = parsed.targetContact || targetContext?.contact || waStore.activeChat;
-      const contactMeta = memory.state.contacts[contact] || {};
+      const contactMeta = (contact && memory.state.contacts[contact]) || {};
       const formattedReply = composeSmartReply(parsed.replyText, memory.state.styleProfile, contactMeta);
+
+      if (!contact) {
+        agentSay(
+          'No hay ningún contacto activo ni notificación reciente de WhatsApp Business para responder.',
+          'WhatsApp'
+        );
+        return;
+      }
 
       if (!formattedReply) {
         agentSay(`Disculpe señor, ¿qué mensaje exacto desea que envíe a ${contact}?`);
         return;
       }
 
-      // Intentar envío real por RemoteInput en APK Android + actualizar vista WhatsApp
+      if (!isNativeAndroidApp()) {
+        agentSay(
+          `No puedo enviar respuestas a WhatsApp Business desde Chrome Web. Solo el APK Android instalado puede responder a ${contact}.`,
+          'Modo Web'
+        );
+        appendFeed(
+          'warn',
+          `Respuesta NO enviada a ${contact}: Chrome Web no puede acceder a WhatsApp Business.`,
+          'Modo Web'
+        );
+        return;
+      }
+
+      // Intentar envío real por RemoteInput en APK Android; nunca fingir envío si sentNative === false
       const nativeRes = sendNativeWhatsAppReply(contact, formattedReply);
+      if (!nativeRes.sentNative) {
+        agentSay(
+          'No hay notificación activa reciente de ese contacto en WhatsApp Business para responder directo.',
+          'Sin Notificación'
+        );
+        appendFeed(
+          'warn',
+          `Respuesta NO enviada a ${contact}: no hay notificación activa reciente de ese contacto en WhatsApp Business para responder directo.`,
+          'Sin Respuesta'
+        );
+        updateWaBridgeNotice();
+        return;
+      }
+
       const sent = waStore.sendWhatsAppReply(contact, formattedReply);
       memory.recordContactInteraction(sent.contact, 'reply', formattedReply);
       renderMemoryPanels();
 
       agentSay(
-        `Enseguida, señor. He enviado su respuesta por WhatsApp a ${sent.contact}: "${formattedReply}"`,
-        nativeRes.sentNative ? 'WhatsApp Real ✓✓' : 'WhatsApp ✓✓'
+        `Enseguida, señor. He enviado su respuesta por WhatsApp Business a ${sent.contact}: "${formattedReply}"`,
+        'WhatsApp Real ✓✓'
       );
+      updateWaBridgeNotice();
       break;
     }
 
@@ -448,12 +509,15 @@ function triggerIncomingWhatsApp(payload) {
   return notif;
 }
 
-function pullRealWhatsAppFromPhone({ announceIfFound = true } = {}) {
+function pullRealWhatsAppFromPhone({ announceIfFound = true, showDisclosure = true } = {}) {
   if (!isNativeAndroidApp()) return 0;
-  const perms = getAndroidPermissionsState();
-  if (!perms.notificationListenerGranted) {
+  const diag = getWhatsAppDiagnostics();
+  if (!diag.permissionGranted) {
     el.nativeSetupCard?.classList.remove('hidden');
-    requestWhatsAppAccessWithDisclosure();
+    if (showDisclosure) {
+      requestWhatsAppAccessWithDisclosure();
+    }
+    updateWaBridgeNotice();
     return 0;
   }
   const items = syncNativeActiveWhatsApp();
@@ -474,23 +538,128 @@ function pullRealWhatsAppFromPhone({ announceIfFound = true } = {}) {
       agentSay(`Sincronicé ${added} mensaje(s) pendiente(s) de ${latest.sourceApp || 'WhatsApp'}. El más reciente es de ${latest.contact}. ¿Lo leo o lo resumo?`, latest.sourceApp || 'Sincronizado');
     }
   }
+  updateWaBridgeNotice();
   return added;
 }
 
+function buildDiagnosticMetricsHtml(diag) {
+  const items = diag.isNative
+    ? [
+        {
+          label: 'WhatsApp Business',
+          val: diag.wspBusinessInstalled
+            ? '✅ Instalado'
+            : diag.whatsappInstalled
+              ? '⚠️ Solo WA Normal'
+              : '❌ No instalado',
+          cls: diag.wspBusinessInstalled ? 'ok' : 'warn'
+        },
+        {
+          label: 'Permiso Notif.',
+          val: diag.permissionGranted ? '✅ Concedido' : '❌ Falta activar',
+          cls: diag.permissionGranted ? 'ok' : 'err'
+        },
+        {
+          label: 'Servicio Listener',
+          val: diag.serviceBound ? '✅ Conectado' : '⏳ Desconectado',
+          cls: diag.serviceBound ? 'ok' : 'warn'
+        },
+        {
+          label: 'Mensajes Reales',
+          val: `${diag.activeRealMessagesCount} en barra`,
+          cls: diag.activeRealMessagesCount > 0 ? 'ok' : ''
+        }
+      ]
+    : [
+        { label: 'WhatsApp Business', val: 'No en Web', cls: 'warn' },
+        { label: 'Permiso Notif.', val: 'Requiere APK', cls: 'warn' },
+        { label: 'Servicio Listener', val: 'Inactivo (Web)', cls: 'err' },
+        { label: 'Mensajes Reales', val: '0 (Web)', cls: '' }
+      ];
+
+  return items
+    .map(
+      (item) => `
+      <div class="wsp-metric-item">
+        <span class="wsp-metric-label">${escapeHtml(item.label)}</span>
+        <span class="wsp-metric-val ${item.cls}">${escapeHtml(item.val)}</span>
+      </div>`
+    )
+    .join('');
+}
+
 function updateWaBridgeNotice() {
-  if (!el.waBridgeStatusNotice) return;
-  if (isNativeAndroidApp()) {
-    const perms = getAndroidPermissionsState();
-    if (perms.notificationListenerGranted) {
-      el.waBridgeStatusNotice.innerHTML =
-        '✅ <strong>Conectado a WhatsApp y WhatsApp Business</strong> del celular. Si ya tenías mensajes sin leer, pulsa «🔄 Leer WSP / Business».';
-    } else {
-      el.waBridgeStatusNotice.innerHTML =
-        '⚠️ Falta autorizar el permiso de notificaciones para leer tu <strong>WhatsApp Business</strong>. Toca «Activar Acceso WhatsApp» arriba.';
+  const diag = getWhatsAppDiagnostics();
+  const metricsHtml = buildDiagnosticMetricsHtml(diag);
+
+  if (el.homeWspMetrics) el.homeWspMetrics.innerHTML = metricsHtml;
+  if (el.waDiagMetrics) el.waDiagMetrics.innerHTML = metricsHtml;
+
+  if (!diag.isNative) {
+    if (el.homeWspEnvBadge) {
+      el.homeWspEnvBadge.className = 'wsp-badge wsp-badge-warn';
+      el.homeWspEnvBadge.textContent = 'Solo Web (Sin acceso)';
     }
+    if (el.homeWspHint) {
+      el.homeWspHint.textContent =
+        'Chrome Web NO puede acceder a tu WhatsApp Business del celular. Solo el APK Android instalado puede leer y responder mensajes reales.';
+    }
+    if (el.waBridgeStatusNotice) {
+      el.waBridgeStatusNotice.className = 'wa-bridge-notice is-web';
+      el.waBridgeStatusNotice.innerHTML =
+        '🌐 <strong>Navegador Web (Chrome):</strong> Chrome NO tiene acceso a tu app <strong>WhatsApp Business</strong>. Solo el <strong>APK Android instalado</strong> puede leer notificaciones reales y responder directo. No se muestran chats inventados.';
+    }
+    return;
+  }
+
+  let badgeCls = 'wsp-badge wsp-badge-warn';
+  let badgeText = 'APK Activo';
+  let hintText = '';
+  let noticeCls = 'wa-bridge-notice';
+  let noticeHtml = '';
+
+  if (!diag.permissionGranted) {
+    badgeCls = 'wsp-badge wsp-badge-danger';
+    badgeText = 'Falta Permiso';
+    hintText =
+      'Falta activar el permiso de Acceso a Notificaciones en Android para leer tu WhatsApp Business.';
+    noticeCls = 'wa-bridge-notice is-error';
+    noticeHtml =
+      '⚠️ Falta autorizar el permiso de notificaciones para leer tu <strong>WhatsApp Business</strong>. Toca «Activar Acceso WhatsApp» arriba.';
+  } else if (!diag.serviceBound) {
+    badgeCls = 'wsp-badge wsp-badge-warn';
+    badgeText = 'Enlazando...';
+    hintText =
+      'Permiso concedido, esperando enlace del servicio NotificationListenerService de Android. Pulsa «🔄 Leer WSP / Business» para reintentar.';
+    noticeCls = 'wa-bridge-notice is-web';
+    noticeHtml =
+      '⏳ Permiso concedido, pero el servicio de notificaciones aún no está enlazado (<code>serviceBound: false</code>). Pulsa <strong>«🔄 Leer WSP / Business»</strong>.';
+  } else if (!diag.wspBusinessInstalled && !diag.whatsappInstalled) {
+    badgeCls = 'wsp-badge wsp-badge-warn';
+    badgeText = 'WSP no hallado';
+    hintText =
+      'Servicio enlazado, pero no se detectó WhatsApp Business (com.whatsapp.w4b) instalado en este celular.';
+    noticeCls = 'wa-bridge-notice is-web';
+    noticeHtml =
+      '⚠️ Servicio enlazado, pero no se detectó <strong>WhatsApp Business</strong> instalado en el teléfono.';
   } else {
-    el.waBridgeStatusNotice.innerHTML =
-      '🌐 Estás en el <strong>Navegador Web (PWA)</strong>: Chrome no puede leer notificaciones de WhatsApp Business automáticamente. Usa <strong>«📋 Pegar WSP»</strong> o instala el <strong>APK Android</strong>.';
+    badgeCls = 'wsp-badge wsp-badge-ok';
+    badgeText = 'Conectado';
+    const pkgNote = diag.activePackagesSample.length
+      ? ` Paquetes activos: ${diag.activePackagesSample.join(', ')}.`
+      : '';
+    hintText = `Conectado en tiempo real a ${diag.wspBusinessInstalled ? 'WhatsApp Business' : 'WhatsApp'}. ${diag.activeRealMessagesCount} notificación(es) activa(s) en barra.${pkgNote}`;
+    noticeHtml = `✅ <strong>Conectado a ${diag.wspBusinessInstalled ? 'WhatsApp Business' : 'WhatsApp'} real</strong> del celular (${diag.activeRealMessagesCount} notif. en barra). Pulsa «🔄 Leer WSP / Business» si ya tenías mensajes sin leer.`;
+  }
+
+  if (el.homeWspEnvBadge) {
+    el.homeWspEnvBadge.className = badgeCls;
+    el.homeWspEnvBadge.textContent = badgeText;
+  }
+  if (el.homeWspHint) el.homeWspHint.textContent = hintText;
+  if (el.waBridgeStatusNotice) {
+    el.waBridgeStatusNotice.className = noticeCls;
+    el.waBridgeStatusNotice.innerHTML = noticeHtml;
   }
 }
 
@@ -525,6 +694,7 @@ if (typeof window !== 'undefined') {
       messages: [String(messageText || '')],
       silentQueue: Boolean(silentSync)
     });
+    updateWaBridgeNotice();
   };
 
   window.onNativeWhatsAppBatch = (jsonStr, silentSync = true) => {
@@ -540,6 +710,7 @@ if (typeof window !== 'undefined') {
           silentQueue: Boolean(silentSync)
         });
       }
+      updateWaBridgeNotice();
     } catch {
       // Ignorar JSON inválido
     }
@@ -577,8 +748,28 @@ function renderWhatsAppUI({ threads, activeChat, totalUnread }) {
     el.waContactTabs.appendChild(btn);
   }
 
-  const current = threads[activeChat];
-  if (!current) return;
+  const current = activeChat ? threads[activeChat] : null;
+  if (!current) {
+    const isNative = isNativeAndroidApp();
+    el.waActiveAvatar.textContent = '💬';
+    el.waActiveName.textContent = isNative ? 'Sin mensajes reales aún' : 'Chrome Web (Sin acceso a WhatsApp)';
+    el.waActiveSub.textContent = isNative
+      ? 'Esperando notificaciones reales de WhatsApp Business'
+      : 'Solo el APK Android puede leer tu WhatsApp Business';
+    el.waMessagesViewport.innerHTML = `
+      <div class="wa-empty-state">
+        <strong>${isNative ? '📭 No hay mensajes reales en este momento' : '🌐 Modo Navegador Web'}</strong>
+        <span>
+          ${
+            isNative
+              ? 'Cuando recibas un mensaje en WhatsApp Business (o pulses «🔄 Leer WSP / Business»), aparecerá aquí con el remitente real.'
+              : 'Chrome Web NO puede conectarse a la app WhatsApp Business de tu teléfono. Instala el APK Android para conexión real, o usa «📋 Pegar WSP» para probar un texto manual.'
+          }
+        </span>
+      </div>
+    `;
+    return;
+  }
 
   el.waActiveAvatar.textContent = current.avatar;
   el.waActiveName.textContent = current.contact;
@@ -758,20 +949,6 @@ document.querySelectorAll('.chip[data-cmd]').forEach((chip) => {
   });
 });
 
-document.querySelectorAll('.btn-wa-pill[data-scenario]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const sc = PRESET_INCOMING_SCENARIOS[btn.dataset.scenario];
-    if (sc) {
-      triggerIncomingWhatsApp({
-        contact: sc.contact,
-        avatar: sc.avatar,
-        subtitle: sc.role,
-        messages: sc.messages
-      });
-    }
-  });
-});
-
 el.btnToggleCustomWa.addEventListener('click', () => {
   el.customWaForm.classList.toggle('hidden');
 });
@@ -783,7 +960,12 @@ el.customWaForm.addEventListener('submit', (e) => {
   if (!contact || !text) return;
   el.customWaText.value = '';
   el.customWaForm.classList.add('hidden');
-  triggerIncomingWhatsApp({ contact, messages: [text] });
+  triggerIncomingWhatsApp({
+    contact,
+    subtitle: 'Entrada manual (No real)',
+    sourceApp: 'Manual',
+    messages: [text]
+  });
 });
 
 // Biometría
@@ -956,30 +1138,40 @@ el.waAnnounceModeSelect.addEventListener('change', (e) => {
 });
 
 el.btnTestAutoWaAlert.addEventListener('click', () => {
-  triggerIncomingWhatsApp({
-    contact: 'Carlos Socio',
-    avatar: 'CS',
-    subtitle: 'Prueba de aviso',
-    messages: ['Hola, ¿puedes confirmarme si llegas a la reunión de las 5 PM? Necesito saberlo hoy.']
-  });
+  agentSay(
+    'Prueba de aviso en audífonos activa. Cuando llegue un mensaje real en tu WhatsApp Business, lo anunciaré por aquí sin inventar chats.',
+    'Prueba Audio'
+  );
 });
 
 el.btnClearLog.addEventListener('click', () => {
   el.agentFeed.innerHTML = '';
 });
 
+el.btnRefreshWspDiag?.addEventListener('click', () => {
+  updateWaBridgeNotice();
+});
+
 el.btnSyncRealWhatsApp?.addEventListener('click', () => {
   if (!isNativeAndroidApp()) {
+    updateWaBridgeNotice();
     appendFeed(
       'warn',
-      'La lectura automática de notificaciones de WhatsApp Business requiere el APK Android instalado (con permiso de notificaciones). En navegador puedes usar «📋 Pegar WSP».',
+      'Chrome Web NO puede conectarse a WhatsApp Business del celular. Solo el APK Android instalado puede leer notificaciones reales.',
       'Modo Web'
     );
     return;
   }
-  const count = pullRealWhatsAppFromPhone({ announceIfFound: true });
+  const count = pullRealWhatsAppFromPhone({ announceIfFound: true, showDisclosure: true });
   if (count === 0) {
-    appendFeed('agent', 'No hay notificaciones nuevas de WhatsApp o WhatsApp Business en la barra del celular.', 'Sincronizado');
+    const diag = getWhatsAppDiagnostics();
+    appendFeed(
+      'agent',
+      diag.permissionGranted
+        ? `Sin notificaciones nuevas de WhatsApp Business en la barra (serviceBound=${diag.serviceBound ? 'sí' : 'no'}, activas=${diag.activeRealMessagesCount}).`
+        : 'Falta conceder el permiso de Acceso a Notificaciones en Android para leer WhatsApp Business.',
+      'Sincronizado'
+    );
   }
 });
 
@@ -988,9 +1180,9 @@ el.btnPasteWspBusiness?.addEventListener('click', async () => {
     const clip = await navigator.clipboard.readText();
     if (clip && clip.trim()) {
       triggerIncomingWhatsApp({
-        contact: 'WhatsApp Business',
-        subtitle: 'Mensaje pegado',
-        sourceApp: 'WhatsApp Business',
+        contact: 'Mensaje Pegado',
+        subtitle: 'Texto pegado manualmente',
+        sourceApp: 'Manual (Pegado)',
         messages: [clip.trim()]
       });
       switchMobileTab('viewHome');
@@ -1081,8 +1273,19 @@ if (typeof window !== 'undefined' && !isNativeAndroidApp() && !isStandalone) {
   }
 
   if (isNativeAndroidApp()) {
-    pullRealWhatsAppFromPhone({ announceIfFound: false });
+    pullRealWhatsAppFromPhone({ announceIfFound: false, showDisclosure: false });
   }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) updateWaBridgeNotice();
+    });
+  }
+  setInterval(() => {
+    if (isNativeAndroidApp() && typeof document !== 'undefined' && !document.hidden) {
+      updateWaBridgeNotice();
+    }
+  }, 5000);
 
   appendFeed(
     'agent',

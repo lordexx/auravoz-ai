@@ -122,6 +122,16 @@
             </div>
           </div>
 
+          <!-- Estado Real de Conexión con WhatsApp Business (Home) -->
+          <div id="homeWspStatusCard" class="wsp-status-card">
+            <div class="wsp-status-head">
+              <span class="wsp-status-title">📡 Conexión WhatsApp Business</span>
+              <span id="homeWspEnvBadge" class="wsp-badge wsp-badge-warn">Comprobando...</span>
+            </div>
+            <div id="homeWspMetrics" class="wsp-metrics-grid"></div>
+            <p id="homeWspHint" class="wsp-status-hint"></p>
+          </div>
+
           <div class="orb-hero">
             <p id="agentHeadline" class="hero-state-title">Atento solo a tu voz</p>
             <p id="agentSubstatus" class="hero-state-sub">
@@ -183,26 +193,32 @@
           <div class="wa-mobile-card">
             <div class="wa-sim-bar">
               <div id="waBridgeStatusNotice" class="wa-bridge-notice"></div>
+              <div id="waDiagnosticsPanel" class="wsp-diag-panel">
+                <div class="wsp-status-head">
+                  <span class="wsp-status-title">📡 Diagnóstico WhatsApp Business</span>
+                  <button type="button" id="btnRefreshWspDiag" class="link-btn">↻ Actualizar</button>
+                </div>
+                <div id="waDiagMetrics" class="wsp-metrics-grid"></div>
+              </div>
               <div class="wa-sim-btns" style="margin-top:6px;">
                 <button type="button" id="btnSyncRealWhatsApp" class="btn-wa-pill">🔄 Leer WSP / Business</button>
                 <button type="button" id="btnPasteWspBusiness" class="btn-wa-pill btn-wa-ghost">📋 Pegar WSP</button>
-                <button type="button" class="btn-wa-pill" data-scenario="long_partner">+ Demo</button>
-                <button type="button" id="btnToggleCustomWa" class="btn-wa-pill btn-wa-ghost">+ Otro</button>
+                <button type="button" id="btnToggleCustomWa" class="btn-wa-pill btn-wa-ghost">+ Manual</button>
               </div>
               <form id="customWaForm" class="custom-wa-form hidden">
-                <input type="text" id="customWaSender" placeholder="Contacto (ej: Cliente WSP Business)" required />
-                <input type="text" id="customWaText" placeholder="Mensaje entrante de WhatsApp..." required />
-                <button type="submit" class="btn btn-primary btn-sm">Cargar en Cola de Voz</button>
+                <input type="text" id="customWaSender" placeholder="Remitente manual (ej: Cliente WSP Business)" required />
+                <input type="text" id="customWaText" placeholder="Pega aquí el mensaje de WhatsApp..." required />
+                <button type="submit" class="btn btn-primary btn-sm">Cargar en Cola de Voz (Manual)</button>
               </form>
             </div>
 
             <div class="wa-header">
               <div id="waContactTabs" class="wa-tabs"></div>
               <div class="wa-active-contact">
-                <div id="waActiveAvatar" class="wa-avatar">CS</div>
+                <div id="waActiveAvatar" class="wa-avatar">💬</div>
                 <div>
-                  <strong id="waActiveName">Carlos Socio</strong>
-                  <span id="waActiveSub" class="wa-sub">en línea</span>
+                  <strong id="waActiveName">Sin chats activos</strong>
+                  <span id="waActiveSub" class="wa-sub">Esperando mensajes reales de WhatsApp Business</span>
                 </div>
               </div>
             </div>
@@ -298,7 +314,7 @@
           <div class="m-card mt-12">
             <div class="row-between">
               <h3>🔄 Conectado con GitHub OTA</h3>
-              <span id="otaVersionLabel" class="badge-chip">v0.2.0-mobile</span>
+              <span id="otaVersionLabel" class="badge-chip">v0.3.6-realwsp</span>
             </div>
             <p class="muted small mt-6">
               Cada mejora enviada desde Antigravity a <code>lordexx/auravoz-ai</code> llega directo a tu celular.

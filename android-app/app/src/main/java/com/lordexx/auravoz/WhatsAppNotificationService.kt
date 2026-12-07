@@ -3,7 +3,6 @@ package com.lordexx.auravoz
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Person
-import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -18,6 +17,8 @@ import android.os.Parcelable
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.speech.tts.TextToSpeech
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput as CompatRemoteInput
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -32,11 +33,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val sourceApp: String,
         val sender: String,
         val text: String,
-        val timestamp: Long
+        val timestamp: Long,
+        val hasExactTimestamp: Boolean = false
     )
 
     companion object {
         const val ACTION_WHATSAPP_INCOMING = "com.lordexx.auravoz.WHATSAPP_INCOMING"
+        const val ACTION_LISTENER_CONNECTED = "com.lordexx.auravoz.LISTENER_CONNECTED"
         private val WHATSAPP_PACKAGES = setOf(
             "com.whatsapp",
             "com.whatsapp.w4b" // WhatsApp Business oficial
@@ -45,7 +48,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         @Volatile
         var instance: WhatsAppNotificationService? = null
 
-        private val pendingReplyActions = ConcurrentHashMap<String, Notification.Action>()
+        private val pendingReplyActions = ConcurrentHashMap<String, NotificationCompat.Action>()
         private val seenMessageSignatures = ConcurrentHashMap<String, Long>()
         private val queuedMessages = ConcurrentLinkedDeque<CapturedMessage>()
 
@@ -98,26 +101,48 @@ class WhatsAppNotificationService : NotificationListenerService() {
             return collected.toString()
         }
 
+        fun getActiveWhatsAppNotificationStats(): Pair<Int, List<String>> {
+            val svc = instance ?: return Pair(0, emptyList())
+            return try {
+                val active = svc.activeNotifications ?: emptyArray()
+                val wspNotifs = active.filter { isWhatsAppPackage(it.packageName) }
+                val packages = wspNotifs.mapNotNull { it.packageName }.distinct().take(10)
+                Pair(wspNotifs.size, packages)
+            } catch (_: Exception) {
+                Pair(0, emptyList())
+            }
+        }
+
         fun replyToWhatsAppContact(context: Context, contactQuery: String, messageText: String): Boolean {
             val normalizedQuery = contactQuery.trim().lowercase()
+            val cleanReply = messageText.trim()
+            if (normalizedQuery.isBlank() || cleanReply.isBlank()) return false
+
             val matchedEntry = pendingReplyActions.entries.firstOrNull { (k, _) ->
-                k == normalizedQuery || k.contains(normalizedQuery) || normalizedQuery.contains(k)
-            } ?: pendingReplyActions.entries.firstOrNull() ?: return false
+                k == normalizedQuery
+            } ?: pendingReplyActions.entries.firstOrNull { (k, _) ->
+                k.isNotBlank() && (k.contains(normalizedQuery) || normalizedQuery.contains(k))
+            } ?: return false
 
             val action = matchedEntry.value
-            val remoteInputs = action.remoteInputs ?: return false
+            val actionIntent = action.actionIntent ?: return false
+            val remoteInputs = action.remoteInputs
+            if (remoteInputs.isNullOrEmpty()) return false
 
             val localIntent = Intent()
             val localBundle = Bundle()
             for (remoteInput in remoteInputs) {
-                localBundle.putCharSequence(remoteInput.resultKey, messageText)
+                localBundle.putCharSequence(remoteInput.resultKey, cleanReply)
             }
-            RemoteInput.addResultsToIntent(remoteInputs, localIntent, localBundle)
+            CompatRemoteInput.addResultsToIntent(remoteInputs, localIntent, localBundle)
 
             return try {
-                action.actionIntent.send(context, 0, localIntent)
+                actionIntent.send(context, 0, localIntent)
                 true
             } catch (_: PendingIntent.CanceledException) {
+                pendingReplyActions.remove(matchedEntry.key)
+                false
+            } catch (_: Exception) {
                 false
             }
         }
@@ -174,6 +199,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 }
             }
         } catch (_: Exception) {}
+        try {
+            sendBroadcast(Intent(ACTION_LISTENER_CONNECTED).setPackage(packageName))
+        } catch (_: Exception) {}
     }
 
     override fun onListenerDisconnected() {
@@ -188,12 +216,17 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (extracted.isEmpty()) return
 
         for (msg in extracted) {
-            val sig = "${msg.packageName}|${msg.sender}|${msg.text}"
+            val sig = if (msg.hasExactTimestamp) {
+                "${msg.packageName}|${msg.sender}|${msg.text}|${msg.timestamp}"
+            } else {
+                "${msg.packageName}|${msg.sender}|${msg.text}"
+            }
+            val dedupWindowMs = if (msg.hasExactTimestamp) 600_000L else 4500L
             val now = System.currentTimeMillis()
             val prevTime = seenMessageSignatures[sig] ?: 0L
-            if (now - prevTime < 4500L) continue
+            if (now - prevTime < dedupWindowMs) continue
             seenMessageSignatures[sig] = now
-            if (seenMessageSignatures.size > 150) {
+            if (seenMessageSignatures.size > 200) {
                 seenMessageSignatures.clear()
             }
 
@@ -222,14 +255,32 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
     }
 
+    private fun findReplyAction(notification: Notification): NotificationCompat.Action? {
+        val count = NotificationCompat.getActionCount(notification)
+        val directActions = (0 until count).mapNotNull { NotificationCompat.getAction(notification, it) }
+        val wearableActions = try {
+            NotificationCompat.WearableExtender(notification).actions
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val allActions = directActions + wearableActions
+        return allActions.firstOrNull {
+            it.actionIntent != null &&
+                !it.remoteInputs.isNullOrEmpty() &&
+                it.semanticAction == NotificationCompat.Action.SEMANTIC_ACTION_REPLY
+        } ?: allActions.firstOrNull {
+            it.actionIntent != null && !it.remoteInputs.isNullOrEmpty()
+        }
+    }
+
     private fun extractMessagesFromSbn(sbn: StatusBarNotification): List<CapturedMessage> {
         val notification = sbn.notification ?: return emptyList()
         val extras = notification.extras ?: return emptyList()
         val pkg = sbn.packageName
         val sourceApp = getSourceAppLabel(pkg)
 
-        // Guardar RemoteInput oficial (soporta tanto notificación individual como child de MessagingStyle)
-        val replyAction = notification.actions?.firstOrNull { !it.remoteInputs.isNullOrEmpty() }
+        // Guardar RemoteInput oficial (soporta acciones estándar, SEMANTIC_ACTION_REPLY y WearableExtender)
+        val replyAction = findReplyAction(notification)
 
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
             ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
@@ -239,7 +290,51 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
         val results = mutableListOf<CapturedMessage>()
 
-        // 1. Extraer mensajes estructurados MessagingStyle (muy usado en WhatsApp Business)
+        // 1. Extractor primario: NotificationCompat.MessagingStyle oficial (WhatsApp Business y WhatsApp)
+        val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+        if (messagingStyle != null) {
+            val convTitle = messagingStyle.conversationTitle?.toString()?.trim().orEmpty()
+            val localUserName = messagingStyle.user.name?.toString()?.trim().orEmpty()
+            val styleMessages = messagingStyle.messages
+            if (styleMessages.isNotEmpty()) {
+                val hasExternalPerson = styleMessages.any { msgItem ->
+                    val pName = msgItem.person?.name?.toString()?.trim().orEmpty()
+                    pName.isNotBlank() &&
+                        !pName.equals("Tú", ignoreCase = true) &&
+                        !pName.equals("You", ignoreCase = true) &&
+                        (localUserName.isBlank() || !pName.equals(localUserName, ignoreCase = true))
+                }
+
+                for (m in styleMessages.takeLast(3)) {
+                    val msgText = m.text?.toString()?.trim().orEmpty()
+                    if (msgText.isBlank() || isPlaceholderSystemText(msgText)) continue
+
+                    val personName = m.person?.name?.toString()?.trim().orEmpty()
+                    val isSelfMessage = (m.person == null && localUserName.isNotBlank()) ||
+                        personName.equals("Tú", ignoreCase = true) ||
+                        personName.equals("You", ignoreCase = true) ||
+                        (localUserName.isNotBlank() && personName.equals(localUserName, ignoreCase = true))
+
+                    if (isSelfMessage && hasExternalPerson) continue
+
+                    val rawSender = when {
+                        personName.isNotBlank() && !isSelfMessage -> personName
+                        convTitle.isNotBlank() -> convTitle
+                        else -> rawTitle
+                    }
+                    val msgSender = cleanTitleSender(rawSender, sourceApp)
+                    if (msgSender.isNotBlank()) {
+                        val hasExactTs = m.timestamp > 0L
+                        val ts = if (hasExactTs) m.timestamp else sbn.postTime
+                        registerReplyTarget(msgSender, rawTitle, convTitle, replyAction)
+                        results.add(CapturedMessage(sbn.key, pkg, sourceApp, msgSender, msgText, ts, hasExactTs))
+                    }
+                }
+                if (results.isNotEmpty()) return results
+            }
+        }
+
+        // 2. Fallback Bundle crudo EXTRA_MESSAGES
         val msgParcelables: Array<Parcelable>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)
         } else {
@@ -272,14 +367,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 }
 
                 if (msgSender.isNotBlank()) {
-                    registerReplyTarget(msgSender, rawTitle, replyAction)
+                    registerReplyTarget(msgSender, rawTitle, "", replyAction)
                     results.add(CapturedMessage(sbn.key, pkg, sourceApp, msgSender, msgText, sbn.postTime))
                 }
             }
             if (results.isNotEmpty()) return results
         }
 
-        // 2. Si es notificación agrupada o resumen, revisar EXTRA_TEXT_LINES
+        // 3. Si es notificación agrupada o resumen, revisar EXTRA_TEXT_LINES
         val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
         if (!lines.isNullOrEmpty()) {
             for (line in lines.takeLast(3)) {
@@ -291,13 +386,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     val lineSender = cleanTitleSender(lineStr.substring(0, colonIdx), sourceApp)
                     val lineMsg = lineStr.substring(colonIdx + 1).trim()
                     if (lineSender.isNotBlank() && lineMsg.isNotBlank()) {
-                        registerReplyTarget(lineSender, rawTitle, replyAction)
+                        registerReplyTarget(lineSender, rawTitle, "", replyAction)
                         results.add(CapturedMessage(sbn.key, pkg, sourceApp, lineSender, lineMsg, sbn.postTime))
                     }
                 } else {
                     val senderFallback = cleanTitleSender(rawTitle, sourceApp)
                     if (senderFallback.isNotBlank()) {
-                        registerReplyTarget(senderFallback, rawTitle, replyAction)
+                        registerReplyTarget(senderFallback, rawTitle, "", replyAction)
                         results.add(CapturedMessage(sbn.key, pkg, sourceApp, senderFallback, lineStr, sbn.postTime))
                     }
                 }
@@ -305,27 +400,35 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (results.isNotEmpty()) return results
         }
 
-        // 3. Ignorar resúmenes puros sin contenido real (ej: "3 mensajes de 2 chats")
+        // 4. Ignorar resúmenes puros sin contenido real (ej: "3 mensajes de 2 chats")
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) {
             return emptyList()
         }
 
-        // 4. Notificación estándar individual (BIG_TEXT o EXTRA_TEXT)
+        // 5. Notificación estándar individual (BIG_TEXT o EXTRA_TEXT)
         val bestBody = if (bigText.length > rawText.length) bigText else rawText
         val cleanSender = cleanTitleSender(rawTitle, sourceApp)
         if (cleanSender.isNotBlank() && bestBody.isNotBlank() && !isPlaceholderSystemText(bestBody)) {
-            registerReplyTarget(cleanSender, rawTitle, replyAction)
+            registerReplyTarget(cleanSender, rawTitle, "", replyAction)
             results.add(CapturedMessage(sbn.key, pkg, sourceApp, cleanSender, bestBody, sbn.postTime))
         }
 
         return results
     }
 
-    private fun registerReplyTarget(sender: String, rawTitle: String, action: Notification.Action?) {
-        if (action == null) return
-        pendingReplyActions[sender.lowercase()] = action
-        if (rawTitle.isNotBlank()) {
-            pendingReplyActions[rawTitle.lowercase()] = action
+    private fun registerReplyTarget(sender: String, rawTitle: String, convTitle: String, action: NotificationCompat.Action?) {
+        if (action == null || action.actionIntent == null || action.remoteInputs.isNullOrEmpty()) return
+        val senderKey = sender.trim().lowercase()
+        if (senderKey.isNotBlank()) {
+            pendingReplyActions[senderKey] = action
+        }
+        val titleKey = rawTitle.trim().lowercase()
+        if (titleKey.isNotBlank()) {
+            pendingReplyActions[titleKey] = action
+        }
+        val convKey = convTitle.trim().lowercase()
+        if (convKey.isNotBlank()) {
+            pendingReplyActions[convKey] = action
         }
     }
 

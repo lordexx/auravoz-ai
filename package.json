@@ -1,6 +1,6 @@
 {
   "name": "auravoz-ai",
-  "version": "0.3.5-wspbusiness",
+  "version": "0.3.6-realwsp",
   "description": "AuraVoz AI — App Móvil Android & PWA Offline-First para Audífonos y Control de WhatsApp",
   "type": "module",
   "scripts": {

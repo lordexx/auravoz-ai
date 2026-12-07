@@ -3,10 +3,12 @@ package com.lordexx.auravoz
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -14,6 +16,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -31,6 +34,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
@@ -49,23 +53,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var speechRecognizer: SpeechRecognizer? = null
     private var keepNativeListening = false
     private var pocketServiceActive = false
+    @Volatile
+    private var webPageLoaded = false
+    @Volatile
+    private var lastRebindAttemptMs = 0L
 
     private val whatsappReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == WhatsAppNotificationService.ACTION_WHATSAPP_INCOMING) {
-                if (!isForeground) return // Queda en cola y en notificaciones activas hasta volver al frente
-                val sender = intent.getStringExtra("sender") ?: return
-                val message = intent.getStringExtra("message") ?: return
-                val sourceApp = intent.getStringExtra("sourceApp") ?: "WhatsApp"
-                WhatsAppNotificationService.drainQueuedMessages()
-                val jsSender = JSONObject.quote(sender)
-                val jsMsg = JSONObject.quote(message)
-                val jsSource = JSONObject.quote(sourceApp)
-                runOnUiThread {
-                    webView.evaluateJavascript(
-                        "window.onNativeWhatsAppMessage && window.onNativeWhatsAppMessage($jsSender, $jsMsg, $jsSource, false);",
-                        null
-                    )
+            when (intent?.action) {
+                WhatsAppNotificationService.ACTION_WHATSAPP_INCOMING -> {
+                    if (!isForeground || !webPageLoaded) return // Queda en cola y en notificaciones activas hasta volver al frente
+                    val sender = intent.getStringExtra("sender") ?: return
+                    val message = intent.getStringExtra("message") ?: return
+                    val sourceApp = intent.getStringExtra("sourceApp") ?: "WhatsApp"
+                    WhatsAppNotificationService.drainQueuedMessages()
+                    val jsSender = JSONObject.quote(sender)
+                    val jsMsg = JSONObject.quote(message)
+                    val jsSource = JSONObject.quote(sourceApp)
+                    runOnUiThread {
+                        webView.evaluateJavascript(
+                            "window.onNativeWhatsAppMessage && window.onNativeWhatsAppMessage($jsSender, $jsMsg, $jsSource, false);",
+                            null
+                        )
+                    }
+                }
+                WhatsAppNotificationService.ACTION_LISTENER_CONNECTED -> {
+                    if (isForeground && webPageLoaded) {
+                        flushPendingAndActiveWhatsAppToJs(silentSync = true)
+                    }
                 }
             }
         }
@@ -112,6 +127,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         webView.addJavascriptInterface(AuraVozJsBridge(), "AuraVozAndroid")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                webPageLoaded = false
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                webPageLoaded = true
+                pushEarphoneStateToJs()
+                flushPendingAndActiveWhatsAppToJs(silentSync = true)
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest
@@ -153,13 +180,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
 
-        val filter = IntentFilter(WhatsAppNotificationService.ACTION_WHATSAPP_INCOMING)
+        val filter = IntentFilter().apply {
+            addAction(WhatsAppNotificationService.ACTION_WHATSAPP_INCOMING)
+            addAction(WhatsAppNotificationService.ACTION_LISTENER_CONNECTED)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(whatsappReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(whatsappReceiver, filter)
         }
 
+        ensureNotificationListenerBound(force = true)
         webView.loadUrl("https://appassets.androidplatform.net/assets/public/index.html")
     }
 
@@ -178,6 +209,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun flushPendingAndActiveWhatsAppToJs(silentSync: Boolean) {
         if (!::webView.isInitialized) return
         val enabled = isNotificationListenerEnabled()
+        if (enabled && WhatsAppNotificationService.instance == null) {
+            ensureNotificationListenerBound(force = true)
+        }
+        if (!webPageLoaded) return
+
         runOnUiThread {
             webView.evaluateJavascript(
                 "window.onAuraVozPermissionSync && window.onAuraVozPermissionSync($enabled);",
@@ -282,8 +318,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun isNotificationListenerEnabled(): Boolean {
+        val cn = ComponentName(this, WhatsAppNotificationService::class.java)
         val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
-        return flat.contains(packageName)
+        return flat.split(':').any { entry ->
+            val parsed = ComponentName.unflattenFromString(entry)
+            parsed == cn || parsed?.packageName == packageName
+        } || flat.contains(packageName)
+    }
+
+    private fun ensureNotificationListenerBound(force: Boolean = false) {
+        if (!isNotificationListenerEnabled()) return
+        if (WhatsAppNotificationService.instance != null) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastRebindAttemptMs < 5000L) return
+        lastRebindAttemptMs = now
+        try {
+            NotificationListenerService.requestRebind(
+                ComponentName(this, WhatsAppNotificationService::class.java)
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun isPackageInstalled(targetPackage: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(targetPackage, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(targetPackage, 0)
+            }
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun startNativeRecognizerCycle() {
@@ -473,12 +542,32 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun getWhatsAppDiagnosticsJson(): String {
+            val listenerEnabled = isNotificationListenerEnabled()
+            if (listenerEnabled && WhatsAppNotificationService.instance == null) {
+                ensureNotificationListenerBound(force = false)
+            }
+            val (activeCount, activePackages) = WhatsAppNotificationService.getActiveWhatsAppNotificationStats()
+            return JSONObject().apply {
+                put("w4bInstalled", isPackageInstalled("com.whatsapp.w4b"))
+                put("waInstalled", isPackageInstalled("com.whatsapp"))
+                put("listenerSettingEnabled", listenerEnabled)
+                put("listenerServiceBound", WhatsAppNotificationService.instance != null)
+                put("activeWspNotifsCount", activeCount)
+                put("activePackagesSample", JSONArray(activePackages))
+            }.toString()
+        }
+
+        @JavascriptInterface
         fun replyToWhatsApp(contact: String, message: String): Boolean {
             return WhatsAppNotificationService.replyToWhatsAppContact(this@MainActivity, contact, message)
         }
 
         @JavascriptInterface
         fun syncActiveWhatsAppMessages(): String {
+            if (isNotificationListenerEnabled() && WhatsAppNotificationService.instance == null) {
+                ensureNotificationListenerBound(force = true)
+            }
             return WhatsAppNotificationService.syncActiveNotificationsJson(this@MainActivity)
         }
 
