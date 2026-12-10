@@ -49,7 +49,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var neuralTts: NeuralButlerTts
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var customPitch: Float = 0.80f
+    private var customPitch: Float = 1.0f
     private var speechRecognizer: SpeechRecognizer? = null
     private var keepNativeListening = false
     private var pocketServiceActive = false
@@ -258,7 +258,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 tts?.setLanguage(Locale("es", "US"))
             }
 
-            // Seleccionar voz masculina en español disponible en el motor TTS de Android (ej. Google TTS eed / eef / esd / esf / male)
+            // Seleccionar voz natural en español disponible en el motor TTS de Android sin distorsión de pitch
             try {
                 val maleRegex = Regex("(eed|eef|esd|esf|male|masculin|jorge|pablo|alvaro|alonso|raul)", RegexOption.IGNORE_CASE)
                 val femaleRegex = Regex("(eea|eec|sfb|female|femenin|sabina|elena|paulina)", RegexOption.IGNORE_CASE)
@@ -266,25 +266,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     v.locale.language.equals("es", ignoreCase = true)
                 }.orEmpty()
 
-                val bestMaleVoice = spanishVoices.firstOrNull { v ->
+                val bestNaturalVoice = spanishVoices.firstOrNull { v ->
                     !v.isNetworkConnectionRequired && maleRegex.containsMatchIn(v.name) && !femaleRegex.containsMatchIn(v.name)
                 } ?: spanishVoices.firstOrNull { v ->
                     maleRegex.containsMatchIn(v.name) && !femaleRegex.containsMatchIn(v.name)
-                }
+                } ?: spanishVoices.firstOrNull { v ->
+                    !v.isNetworkConnectionRequired
+                } ?: spanishVoices.firstOrNull()
 
-                if (bestMaleVoice != null) {
-                    tts?.voice = bestMaleVoice
-                    customPitch = 0.84f
-                } else {
-                    // Si el teléfono solo tiene instalada la voz base offline, aplicamos registro barítono grave de mayordomo
-                    customPitch = 0.74f
+                if (bestNaturalVoice != null) {
+                    tts?.voice = bestNaturalVoice
                 }
-            } catch (_: Exception) {
-                customPitch = 0.78f
-            }
+            } catch (_: Exception) {}
 
+            customPitch = 1.0f
             tts?.setPitch(customPitch)
-            tts?.setSpeechRate(0.95f)
+            tts?.setSpeechRate(1.0f)
 
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
@@ -488,7 +485,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         fun speakOfflineSpanish(text: String) {
             if (!ttsReady) return
             tts?.setPitch(customPitch)
-            tts?.setSpeechRate(0.95f)
+            tts?.setSpeechRate(1.0f)
             val params = Bundle().apply {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             }

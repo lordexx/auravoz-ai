@@ -446,6 +446,83 @@ export class EarphoneAudioController {
     }
   }
 
+  _isLocalTtsServerAvailable() {
+    if (typeof window === 'undefined' || !window.location) return false;
+    const host = window.location.hostname;
+    return host === 'localhost' || host === '127.0.0.1';
+  }
+
+  _pickNaturalSpanishBrowserVoice() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const spanish = voices.filter((v) => String(v.lang || '').toLowerCase().startsWith('es'));
+    if (!spanish.length) return null;
+
+    const scoreVoice = (v) => {
+      const name = String(v.name || '').toLowerCase();
+      let score = 0;
+      if (name.includes('online (natural)') || name.includes('natural')) score += 100;
+      if (name.includes('neural') || name.includes('wavenet')) score += 80;
+      if (name.includes('google')) score += 60;
+      if (name.includes('microsoft')) score += 30;
+      if (/(alvaro|jorge|alonso|gonzalo|dalia|elena|tomas|sebastian|raul|helena|pablo)/i.test(name)) score += 20;
+      if (v.localService === false) score += 10;
+      return score;
+    };
+
+    return spanish.sort((a, b) => scoreVoice(b) - scoreVoice(a))[0] || spanish[0];
+  }
+
+  _speakWithBrowserNaturalVoice(text, onEnd) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return false;
+    }
+
+    this.stopSpeaking(false);
+    window.speechSynthesis.cancel();
+
+    const speakNow = () => {
+      const u = new SpeechSynthesisUtterance(text);
+      const bestVoice = this._pickNaturalSpanishBrowserVoice();
+      if (bestVoice) {
+        u.voice = bestVoice;
+        u.lang = bestVoice.lang || 'es-ES';
+      } else {
+        u.lang = 'es-ES';
+      }
+      // Pitch y velocidad naturales (1.0 / 1.0) para evitar distorsión robótica
+      u.pitch = 1.0;
+      u.rate = 1.0;
+
+      const finish = () => {
+        this.isSpeaking = false;
+        this.onAgentSpeakState?.({ speaking: false, text: '' });
+        onEnd?.();
+      };
+      u.onend = finish;
+      u.onerror = finish;
+
+      this.isSpeaking = true;
+      this.onAgentSpeakState?.({ speaking: true, text });
+      window.speechSynthesis.speak(u);
+    };
+
+    const existing = window.speechSynthesis.getVoices();
+    if (existing && existing.length > 0) {
+      speakNow();
+    } else {
+      let fired = false;
+      const runOnce = () => {
+        if (fired) return;
+        fired = true;
+        speakNow();
+      };
+      window.speechSynthesis.addEventListener?.('voiceschanged', runOnce, { once: true });
+      setTimeout(runOnce, 180);
+    }
+    return true;
+  }
+
   /**
    * Reproduce un archivo o URL de audio MP3/WAV Neural HD con soporte de corte instantáneo (Barge-In).
    */
@@ -466,31 +543,34 @@ export class EarphoneAudioController {
       onEnd?.();
     };
 
-    audio.onended = done;
-    audio.onerror = () => {
+    const fallbackToNatural = () => {
       if (this.currentAudio === audio) {
         this.currentAudio = null;
       }
-      this._speakWithVitsOrFallback(text, onEnd);
+      if (!this._speakWithBrowserNaturalVoice(text, onEnd)) {
+        this._speakWithVitsOrFallback(text, onEnd);
+      }
     };
 
-    audio.play().catch(() => {
-      this._speakWithVitsOrFallback(text, onEnd);
-    });
+    audio.onended = done;
+    audio.onerror = fallbackToNatural;
+    audio.play().catch(fallbackToNatural);
   }
 
   /**
    * Red Neuronal VITS 100% Offline ejecutada localmente en WebAssembly (@diffusionstudio/vits-web)
-   * cuando no hay internet ni servidor local.
+   * cuando se usa modo sin internet.
    */
   async _speakWithVitsOrFallback(text, onEnd) {
     try {
       if (!this.vitsModule) {
         this.vitsModule = await import('https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm');
       }
+      const persona = this.getSelectedPersona();
+      const voiceId = persona.vitsModel || 'es_MX-ald-medium';
       const wavBlob = await this.vitsModule.predict({
         text,
-        voiceId: 'es_ES-carlfm-x_low'
+        voiceId
       });
       const blobUrl = URL.createObjectURL(wavBlob);
       const audio = new Audio(blobUrl);
@@ -512,22 +592,7 @@ export class EarphoneAudioController {
       await audio.play();
       return;
     } catch {
-      // Último respaldo de emergencia extrema si ni red ni WASM están en caché aún
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        u.lang = 'es-ES';
-        u.pitch = 0.82;
-        u.rate = 0.96;
-        u.onend = () => {
-          this.isSpeaking = false;
-          this.onAgentSpeakState?.({ speaking: false, text: '' });
-          onEnd?.();
-        };
-        this.isSpeaking = true;
-        this.onAgentSpeakState?.({ speaking: true, text });
-        window.speechSynthesis.speak(u);
-      }
+      this._speakWithBrowserNaturalVoice(text, onEnd);
     }
   }
 
@@ -570,15 +635,25 @@ export class EarphoneAudioController {
       return { spoken: true, voiceName: persona.label };
     }
 
-    // 3. Si está en modo 0% Internet o eligió DaveFX Offline -> Motor VITS Neural Local
+    // 3. Si está en modo 0% Internet o eligió DaveFX Offline -> Motor VITS Neural Local (es_MX-ald-medium)
     if (this.forceOfflineMode || persona.id === 'davefx_offline' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
       this._speakWithVitsOrFallback(text, onEnd);
-      return { spoken: true, voiceName: 'DaveFX Neural Offline' };
+      return { spoken: true, voiceName: 'Voz Neural Offline' };
     }
 
-    // 4. Síntesis Neural HD en Tiempo Real (/api/neural-tts)
-    const streamUrl = `./api/neural-tts?persona=${encodeURIComponent(persona.id)}&offset=${encodeURIComponent(this.pitchOffsetHz)}&text=${encodeURIComponent(text)}`;
-    this._playAudioUrl(streamUrl, text, onEnd);
+    // 4. Síntesis Neural HD en Tiempo Real solo cuando hay servidor local (localhost / 127.0.0.1)
+    if (this._isLocalTtsServerAvailable()) {
+      const streamUrl = `./api/neural-tts?persona=${encodeURIComponent(persona.id)}&offset=${encodeURIComponent(this.pitchOffsetHz)}&text=${encodeURIComponent(text)}`;
+      this._playAudioUrl(streamUrl, text, onEnd);
+      return { spoken: true, voiceName: persona.label };
+    }
+
+    // 5. En Web estático / GitHub Pages: voz natural del navegador (Online Natural / Google) a pitch=1.0, rate=1.0
+    if (this._speakWithBrowserNaturalVoice(text, onEnd)) {
+      return { spoken: true, voiceName: persona.label };
+    }
+
+    this._speakWithVitsOrFallback(text, onEnd);
     return { spoken: true, voiceName: persona.label };
   }
 

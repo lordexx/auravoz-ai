@@ -31,8 +31,10 @@ const ttsAudioCache = new Map();
 
 async function synthesizeButlerMp3(personaId, text, extraPitchOffset = 0) {
   const persona = BUTLER_PERSONAS[personaId] || BUTLER_PERSONAS[DEFAULT_BUTLER_ID];
-  const baseHz = parseInt(persona.pitchHz, 10) || -8;
-  const finalPitch = `${baseHz + extraPitchOffset}Hz`;
+  const parsedHz = parseInt(persona.pitchHz, 10);
+  const baseHz = Number.isFinite(parsedHz) ? parsedHz : 0;
+  const finalHz = baseHz + extraPitchOffset;
+  const finalPitch = `${finalHz >= 0 ? `+${finalHz}` : finalHz}Hz`;
   const cacheKey = `${persona.edgeVoice}|${finalPitch}|${persona.ratePct}|${text}`;
 
   if (ttsAudioCache.has(cacheKey)) {

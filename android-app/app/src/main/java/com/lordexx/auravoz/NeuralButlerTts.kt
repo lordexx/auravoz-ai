@@ -109,10 +109,10 @@ class NeuralButlerTts(private val context: Context) {
 
     fun resolveVoiceSpec(personaId: String): Triple<String, String, String> {
         return when (personaId) {
-            "jarvis_alvaro" -> Triple("es-ES-AlvaroNeural", "-9Hz", "-4%")
-            "alonso_exec" -> Triple("es-US-AlonsoNeural", "-7Hz", "-3%")
-            "gonzalo_gentleman" -> Triple("es-CO-GonzaloNeural", "-7Hz", "-3%")
-            else -> Triple("es-MX-JorgeNeural", "-8Hz", "-4%") // Default: Alfred Barítono Jorge HD
+            "jarvis_alvaro" -> Triple("es-ES-AlvaroNeural", "+0Hz", "+0%")
+            "alonso_exec" -> Triple("es-US-AlonsoNeural", "+0Hz", "+0%")
+            "gonzalo_gentleman" -> Triple("es-CO-GonzaloNeural", "+0Hz", "+0%")
+            else -> Triple("es-MX-JorgeNeural", "+0Hz", "+0%") // Default: Alfred Jorge HD natural
         }
     }
 
@@ -139,7 +139,8 @@ class NeuralButlerTts(private val context: Context) {
     ) {
         stop()
         val (voiceName, basePitch, rate) = resolveVoiceSpec(personaId)
-        val finalPitchHz = ((basePitch.replace("Hz", "").toIntOrNull() ?: -8) + pitchOffsetHz).toString() + "Hz"
+        val rawPitchNum = (basePitch.replace("Hz", "").replace("+", "").toIntOrNull() ?: 0) + pitchOffsetHz
+        val finalPitchHz = if (rawPitchNum >= 0) "+${rawPitchNum}Hz" else "${rawPitchNum}Hz"
         val cacheKey = MessageDigest.getInstance("SHA-256")
             .digest("$voiceName|$finalPitchHz|$rate|$text".toByteArray())
             .toUpperHex()

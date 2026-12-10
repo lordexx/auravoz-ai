@@ -507,8 +507,27 @@ class WhatsAppNotificationService : NotificationListenerService() {
             systemTts = TextToSpeech(applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     systemTtsReady = true
-                    systemTts?.language = Locale("es", "ES")
-                    systemTts?.setPitch(0.80f)
+                    val res = systemTts?.setLanguage(Locale("es", "ES"))
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        systemTts?.setLanguage(Locale("es", "US"))
+                    }
+                    try {
+                        val maleRegex = Regex("(eed|eef|esd|esf|male|masculin|jorge|pablo|alvaro|alonso|raul)", RegexOption.IGNORE_CASE)
+                        val femaleRegex = Regex("(eea|eec|sfb|female|femenin|sabina|elena|paulina)", RegexOption.IGNORE_CASE)
+                        val spanishVoices = systemTts?.voices?.filter { v ->
+                            v.locale.language.equals("es", ignoreCase = true)
+                        }.orEmpty()
+                        val bestVoice = spanishVoices.firstOrNull { v ->
+                            !v.isNetworkConnectionRequired && maleRegex.containsMatchIn(v.name) && !femaleRegex.containsMatchIn(v.name)
+                        } ?: spanishVoices.firstOrNull { v ->
+                            !v.isNetworkConnectionRequired
+                        }
+                        if (bestVoice != null) {
+                            systemTts?.voice = bestVoice
+                        }
+                    } catch (_: Exception) {}
+                    systemTts?.setPitch(1.0f)
+                    systemTts?.setSpeechRate(1.0f)
                     val toSpeak = pendingSystemPhrase
                     pendingSystemPhrase = null
                     if (!toSpeak.isNullOrBlank()) {

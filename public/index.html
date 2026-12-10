@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#050911" />
+  <meta name="theme-color" content="#03050c" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>AuraVoz AI — App Móvil de Voz en Audífonos</title>
@@ -14,6 +14,10 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- Fondo Galaxia + Nebulosa Cósmica + Starfield Animado (pointer-events: none) -->
+  <div class="galaxy-nebula" aria-hidden="true"></div>
+  <canvas id="galaxyCanvas" class="galaxy-canvas" aria-hidden="true"></canvas>
+
   <!-- Modal Declaración Destacada y Consentimiento Explícito (Requisito Seguridad Google Play) -->
   <div id="disclosureModal" class="disclosure-modal hidden" role="dialog" aria-modal="true" aria-labelledby="disclosureTitle">
     <div class="disclosure-card">
@@ -157,7 +161,7 @@
           <!-- Acciones Táctiles Rápidas y Comandos de Voz -->
           <div class="voice-actions-box">
             <div class="quick-chips-scroll">
-              <button type="button" id="btnTestButlerHome" class="chip chip-accent">🎩 Probar Voz Mayordomo</button>
+              <button type="button" id="btnTestButlerHome" class="chip chip-accent">🎙️ Probar Voz Natural</button>
               <button type="button" class="chip" data-cmd="Léelo">🗣️ Léelo</button>
               <button type="button" class="chip chip-warn" data-cmd="Resúmelo">⚡ Resúmelo</button>
               <button type="button" class="chip" data-cmd="Pásalo">⏭️ Pásalo</button>
@@ -255,11 +259,11 @@
 
           <div class="m-card mt-12">
             <div class="row-between">
-              <h3>🎩 Elige tu Voz Neural HD de Mayordomo</h3>
+              <h3>🎙️ Elige tu Voz Neural Natural</h3>
               <span class="badge-chip">VOZ HUMANA REAL</span>
             </div>
             <p class="muted small mt-6">
-              Voces neurales de estudio (cero voces robóticas antiguas). Toca cualquiera para escucharla y activarla:
+              Voces neurales naturales sin distorsión robótica. Toca cualquiera para escucharla y activarla:
             </p>
             <div id="butlerPersonasList" class="persona-cards-list mt-8"></div>
           </div>
@@ -314,7 +318,7 @@
           <div class="m-card mt-12">
             <div class="row-between">
               <h3>🔄 Conectado con GitHub OTA</h3>
-              <span id="otaVersionLabel" class="badge-chip">v0.3.6-realwsp</span>
+              <span id="otaVersionLabel" class="badge-chip">v0.3.7-galaxy</span>
             </div>
             <p class="muted small mt-6">
               Cada mejora enviada desde Antigravity a <code>lordexx/auravoz-ai</code> llega directo a tu celular.

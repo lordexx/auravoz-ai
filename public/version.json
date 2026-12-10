@@ -1,7 +1,7 @@
 {
   "app": "AuraVoz AI",
-  "version": "0.3.6-realwsp",
-  "commit": "7dc9a51",
-  "builtAt": "2026-12-07T06:16:34.706Z",
+  "version": "0.3.7-galaxy",
+  "commit": "7d29566",
+  "builtAt": "2026-12-10T07:47:50.595Z",
   "channel": "beta-ota"
 }

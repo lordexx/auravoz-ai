@@ -6,54 +6,54 @@
 export const BUTLER_PERSONAS = {
   jarvis_alvaro: {
     id: 'jarvis_alvaro',
-    label: '🎩 Jarvis Europeo (Álvaro HD)',
-    subtitle: 'Culto, flemático y profundo · Estilo mayordomo británico en español',
+    label: '🎙️ Álvaro (Español Natural HD)',
+    subtitle: 'Voz española clara, natural y fluida sin distorsión',
     edgeVoice: 'es-ES-AlvaroNeural',
-    pitchHz: '-9Hz',
-    ratePct: '-4%',
+    pitchHz: '+0Hz',
+    ratePct: '+0%',
     sampleUrl: './audio/butler/jarvis_alvaro.mp3',
-    sampleText: 'A sus órdenes, señor. Soy Álvaro, su mayordomo personal en los audífonos. ¿Desea que revise sus mensajes de WhatsApp?'
+    sampleText: 'Hola, soy Álvaro. Te leo tus mensajes de WhatsApp con voz natural y total claridad.'
   },
   alfred_jorge: {
     id: 'alfred_jorge',
-    label: '🎩 Alfred Barítono (Jorge HD)',
-    subtitle: 'Voz varonil grave, cálida y con presencia cinematográfica',
+    label: '🎙️ Jorge (Latino Cálido HD)',
+    subtitle: 'Voz cálida, cercana y natural en español',
     edgeVoice: 'es-MX-JorgeNeural',
-    pitchHz: '-8Hz',
-    ratePct: '-4%',
+    pitchHz: '+0Hz',
+    ratePct: '+0%',
     sampleUrl: './audio/butler/alfred_jorge.mp3',
-    sampleText: 'Buenas noches, señor. Mi voz está lista en sus audífonos para leer, resumir o responder cualquier mensaje cuando usted lo ordene.'
+    sampleText: 'Hola, qué tal. Estoy listo en tus audífonos para leer o responder tus mensajes cuando quieras.'
   },
   alonso_exec: {
     id: 'alonso_exec',
-    label: '🎩 Señor Alonso (Ejecutivo Neutro HD)',
-    subtitle: 'Español neutro impecable, grave, directo y elegante',
+    label: '🎙️ Alonso (Neutro Natural HD)',
+    subtitle: 'Español neutro ágil, directo y muy humano',
     edgeVoice: 'es-US-AlonsoNeural',
-    pitchHz: '-7Hz',
-    ratePct: '-3%',
+    pitchHz: '+0Hz',
+    ratePct: '+0%',
     sampleUrl: './audio/butler/alonso_exec.mp3',
-    sampleText: 'Enseguida, señor. Estoy atento únicamente a su timbre de voz desde los audífonos, con total discreción.'
+    sampleText: 'Listo para ayudarte. Estoy atento a tu voz en los audífonos con total discreción.'
   },
   gonzalo_gentleman: {
     id: 'gonzalo_gentleman',
-    label: '🎩 Don Gonzalo (Caballero Sereno HD)',
-    subtitle: 'Tono suave, pausado y reposado para lecturas largas sin fatiga',
+    label: '🎙️ Gonzalo (Sereno Natural HD)',
+    subtitle: 'Tono amable, relajado y cómodo para lecturas largas',
     edgeVoice: 'es-CO-GonzaloNeural',
-    pitchHz: '-7Hz',
-    ratePct: '-3%',
+    pitchHz: '+0Hz',
+    ratePct: '+0%',
     sampleUrl: './audio/butler/gonzalo_gentleman.mp3',
-    sampleText: 'Con mucho gusto, señor. Si una conversación resulta extensa, basta con decir resúmelo y le daré lo esencial al instante.'
+    sampleText: 'Con gusto te ayudo. Si un chat es muy largo, solo dime resúmelo y te cuento lo importante.'
   },
   davefx_offline: {
     id: 'davefx_offline',
-    label: '📴 DaveFX Neural (100% Sin Internet)',
-    subtitle: 'Red neuronal VITS ejecutada dentro de tu celular sin red',
+    label: '📴 Ald / DaveFX (100% Sin Internet)',
+    subtitle: 'Red neuronal VITS local en tu celular sin conexión',
     edgeVoice: 'es-ES-AlvaroNeural',
-    vitsModel: 'es_ES-carlfm-x_low',
-    pitchHz: '-8Hz',
-    ratePct: '-3%',
+    vitsModel: 'es_MX-ald-medium',
+    pitchHz: '+0Hz',
+    ratePct: '+0%',
     sampleUrl: './audio/butler/jarvis_alvaro.mp3',
-    sampleText: 'Modo neuronal autónomo activo, señor. Incluso sin cobertura ni datos móviles, sigo a su entera disposición.'
+    sampleText: 'Modo sin internet activo. Incluso sin datos móviles sigo disponible para ayudarte.'
   }
 };
 

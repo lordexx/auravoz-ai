@@ -868,6 +868,17 @@ function drawWaveform(freqData = null) {
   const h = el.waveformCanvas.height;
   canvasCtx.clearRect(0, 0, w, h);
 
+  const grad = canvasCtx.createLinearGradient(0, 0, w, 0);
+  if (audioCtrl.isSpeaking) {
+    grad.addColorStop(0, '#34d399');
+    grad.addColorStop(0.5, '#38bdf8');
+    grad.addColorStop(1, '#a78bfa');
+  } else {
+    grad.addColorStop(0, '#06b6d4');
+    grad.addColorStop(0.5, '#8b5cf6');
+    grad.addColorStop(1, '#10b981');
+  }
+
   const bars = 32;
   const step = Math.floor((freqData ? freqData.length : 128) / bars);
   const barWidth = (w - bars * 3) / bars;
@@ -883,10 +894,81 @@ function drawWaveform(freqData = null) {
     const x = i * (barWidth + 3) + 3;
     const y = (h - barHeight) / 2;
 
-    canvasCtx.fillStyle = audioCtrl.isSpeaking ? '#10b981' : '#06b6d4';
+    canvasCtx.fillStyle = grad;
     canvasCtx.beginPath();
     canvasCtx.roundRect(x, y, barWidth, barHeight, 3);
     canvasCtx.fill();
+  }
+}
+
+function initGalaxyStarfield() {
+  const canvas = document.getElementById('galaxyCanvas');
+  if (!canvas || typeof window === 'undefined') return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const palette = ['248,250,252', '125,211,252', '196,181,253', '110,231,183'];
+  let stars = [];
+  let w = 0;
+  let h = 0;
+
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const count = Math.min(110, Math.max(55, Math.floor((w * h) / 14000)));
+    stars = Array.from({ length: count }, (_, i) => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 0.6 + Math.random() * 1.6,
+      vx: (Math.random() - 0.5) * 0.08,
+      vy: 0.03 + Math.random() * 0.1,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.015 + Math.random() * 0.025,
+      color: palette[i % palette.length]
+    }));
+  };
+
+  resize();
+  window.addEventListener('resize', resize);
+
+  const renderFrame = () => {
+    ctx.clearRect(0, 0, w, h);
+    for (const s of stars) {
+      if (!reduceMotion) {
+        s.phase += s.speed;
+        s.x += s.vx;
+        s.y += s.vy;
+        if (s.y > h + 4) {
+          s.y = -4;
+          s.x = Math.random() * w;
+        }
+        if (s.x < -4) s.x = w + 4;
+        if (s.x > w + 4) s.x = -4;
+      }
+      const alpha = 0.28 + 0.62 * (0.5 + 0.5 * Math.sin(s.phase));
+      ctx.fillStyle = `rgba(${s.color},${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (!reduceMotion && !document.hidden) {
+      requestAnimationFrame(renderFrame);
+    }
+  };
+
+  if (!reduceMotion) {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) requestAnimationFrame(renderFrame);
+    });
+    requestAnimationFrame(renderFrame);
+  } else {
+    renderFrame();
   }
 }
 
@@ -1237,6 +1319,7 @@ if (typeof window !== 'undefined' && !isNativeAndroidApp() && !isStandalone) {
 
 // Bootstrap Móvil
 (async function bootstrap() {
+  initGalaxyStarfield();
   renderButlerPersonaCards();
 
   if (isNativeAndroidApp()) {
